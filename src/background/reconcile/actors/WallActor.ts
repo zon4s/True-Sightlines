@@ -1,15 +1,25 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-import { buildWall, isWall, Item, Vector2, Wall } from "@owlbear-rodeo/sdk";
+import {
+  buildWall,
+  isWall,
+  Item,
+  MathM,
+  Vector2,
+  Wall,
+} from "@owlbear-rodeo/sdk";
 import { Actor } from "../Actor";
 import { Reconciler } from "../Reconciler";
 import { Drawing, isDrawing } from "../../../types/Drawing";
 import { isOpeningPassable, Opening } from "../../../types/Opening";
-import { WallHelpers } from "../../util/WallHelpers";
+import { inverseTransformPoint } from "../../util/math";
+import { OpeningComponent, WallHelpers } from "../../util/WallHelpers";
 import {
   AABB,
   boundsOverlap,
+  getAllowedDirectionVector,
   polylinesToSegments,
+  segmentBounds,
   Segment2D,
 } from "../../util/Geometry";
 import { OpeningReactor } from "../reactors/OpeningReactor";
@@ -18,8 +28,25 @@ const isVisionOpeningOpen = (opening: Opening) => opening.open;
 const isMovementOpeningPassable = (opening: Opening) =>
   isOpeningPassable(opening);
 
+function orientOneWayEndpoints(
+  endpoints: [Vector2, Vector2],
+  allowedDir: Vector2
+): [Vector2, Vector2] {
+  const [a, b] = endpoints;
+  const ex = b.x - a.x;
+  const ey = b.y - a.y;
+  // Right-hand normal (ey, -ex) points from the blocked side toward allowedDir
+  const nx = ey;
+  const ny = -ex;
+  if (nx * allowedDir.x + ny * allowedDir.y < 0) {
+    return [b, a];
+  }
+  return [a, b];
+}
+
 export class WallActor extends Actor {
   private walls: string[] = [];
+  private oneWayWalls: string[] = [];
   private openingReactor: OpeningReactor;
   worldBounds: AABB | null = null;
   visionSegments: Segment2D[] = [];
@@ -37,14 +64,21 @@ export class WallActor extends Actor {
         parent,
         this.reconciler.CanvasKit
       );
-      const items = this.buildWallsAndSegments(parent);
-      this.walls = items.map((item) => item.id);
-      this.reconciler.patcher.addItems(...items);
+      const { doubleSided, oneWay } = this.buildWallsAndSegments(parent);
+      this.walls = doubleSided.map((item) => item.id);
+      this.oneWayWalls = oneWay.map((item) => item.id);
+      const allWalls = [...doubleSided, ...oneWay];
+      if (allWalls.length > 0) {
+        this.reconciler.patcher.addItems(...allWalls);
+      }
     }
   }
 
   delete(): void {
-    this.reconciler.patcher.deleteItems(...this.walls);
+    const allIds = [...this.walls, ...this.oneWayWalls];
+    if (allIds.length > 0) {
+      this.reconciler.patcher.deleteItems(...allIds);
+    }
   }
 
   update(parent: Item): void {
@@ -57,30 +91,40 @@ export class WallActor extends Actor {
       this.reconciler.CanvasKit
     );
 
-    const prev = this.walls;
-    const { localPolylines, visionWorldPolylines, movementWorldPolylines } =
-      this.computePolylines(parent);
+    const {
+      localPolylines,
+      oneWayLocalPolylines,
+      visionSegments,
+      movementSegments,
+    } = this.computeGeometry(parent);
 
-    this.visionSegments = polylinesToSegments(visionWorldPolylines, true);
-    this.movementSegments =
-      movementWorldPolylines === visionWorldPolylines
-        ? this.visionSegments
-        : polylinesToSegments(movementWorldPolylines, true);
+    this.visionSegments = visionSegments;
+    this.movementSegments = movementSegments;
 
-    if (prev.length < localPolylines.length) {
-      for (let i = prev.length; i < localPolylines.length; i++) {
-        const wall = this.polylineToWall(parent, localPolylines[i]);
-        prev.push(wall.id);
+    this.syncWallGroup(parent, this.walls, localPolylines, true);
+    this.syncWallGroup(parent, this.oneWayWalls, oneWayLocalPolylines, false);
+  }
+
+  private syncWallGroup(
+    parent: Drawing,
+    idList: string[],
+    localPolylines: Vector2[][],
+    doubleSided: boolean
+  ): void {
+    if (idList.length < localPolylines.length) {
+      for (let i = idList.length; i < localPolylines.length; i++) {
+        const wall = this.polylineToWall(parent, localPolylines[i], doubleSided);
+        idList.push(wall.id);
         this.reconciler.patcher.addItems(wall);
       }
-    } else if (prev.length > localPolylines.length) {
-      const numRemoved = prev.length - localPolylines.length;
-      const toDelete = prev.splice(prev.length - numRemoved, numRemoved);
+    } else if (idList.length > localPolylines.length) {
+      const numRemoved = idList.length - localPolylines.length;
+      const toDelete = idList.splice(idList.length - numRemoved, numRemoved);
       this.reconciler.patcher.deleteItems(...toDelete);
     }
 
-    for (let i = 0; i < prev.length; i++) {
-      const wallId = prev[i];
+    for (let i = 0; i < idList.length; i++) {
+      const wallId = idList[i];
       const polyline = localPolylines[i];
       this.reconciler.patcher.updateItems([
         wallId,
@@ -90,27 +134,45 @@ export class WallActor extends Actor {
             item.position = parent.position;
             item.rotation = parent.rotation;
             item.scale = parent.scale;
+            item.doubleSided = doubleSided;
           }
         },
       ]);
     }
   }
 
-  private computePolylines(drawing: Drawing): {
+  private collectMatchingOpenings(
+    drawing: Drawing,
+    allOpenings: OpeningComponent[]
+  ): OpeningComponent[] {
+    return allOpenings.filter((op) => {
+      if (op.wallId === drawing.id) {
+        return true;
+      }
+      if (!this.worldBounds || !op.worldBounds) {
+        return false;
+      }
+      return boundsOverlap(this.worldBounds, op.worldBounds, 2);
+    });
+  }
+
+  private computeGeometry(drawing: Drawing): {
     localPolylines: Vector2[][];
-    visionWorldPolylines: Vector2[][];
-    movementWorldPolylines: Vector2[][];
+    oneWayLocalPolylines: Vector2[][];
+    visionSegments: Segment2D[];
+    movementSegments: Segment2D[];
   } {
-    const openings = this.openingReactor.getOpenings();
+    const allOpenings = this.openingReactor.getOpenings();
     const vision = WallHelpers.drawingToPolylines(
       drawing,
       this.reconciler.CanvasKit,
-      openings,
+      allOpenings,
       isVisionOpeningOpen
     );
 
-    // Reuse vision polylines for movement barriers unless an overlapping opening differs
-    const hasDivergentOpening = openings.some((op) => {
+    const visionSegments = polylinesToSegments(vision.worldPolylines, true);
+
+    const hasDivergentOpening = allOpenings.some((op) => {
       if (op.base.open === isOpeningPassable(op.base)) {
         return false;
       }
@@ -120,45 +182,102 @@ export class WallActor extends Actor {
       return boundsOverlap(this.worldBounds, op.worldBounds, 2);
     });
 
-    if (!hasDivergentOpening) {
-      return {
-        localPolylines: vision.localPolylines,
-        visionWorldPolylines: vision.worldPolylines,
-        movementWorldPolylines: vision.worldPolylines,
+    const movementSegments = hasDivergentOpening
+      ? polylinesToSegments(
+          WallHelpers.drawingToPolylines(
+            drawing,
+            this.reconciler.CanvasKit,
+            allOpenings,
+            isMovementOpeningPassable
+          ).worldPolylines,
+          true
+        )
+      : [...visionSegments];
+
+    const oneWayLocalPolylines: Vector2[][] = [];
+    const matching = this.collectMatchingOpenings(drawing, allOpenings);
+    const drawingTransform = MathM.fromItem(drawing);
+
+    for (const op of matching) {
+      if (
+        op.base.direction === "both" ||
+        !op.worldEndpoints ||
+        !op.worldNormal
+      ) {
+        continue;
+      }
+      const allowedDir = getAllowedDirectionVector(
+        op.worldNormal,
+        op.base.direction
+      );
+      if (!allowedDir) {
+        continue;
+      }
+
+      const [a, b] = orientOneWayEndpoints(op.worldEndpoints, allowedDir);
+      const oneWaySeg: Segment2D = {
+        a,
+        b,
+        bounds: segmentBounds(a, b),
+        allowedDir,
       };
+
+      if (op.base.open) {
+        visionSegments.push(oneWaySeg);
+        // Only own drawing emits the one-way wall item to prevent duplicates across intersecting walls
+        if (op.wallId === drawing.id) {
+          oneWayLocalPolylines.push([
+            inverseTransformPoint(drawingTransform, a),
+            inverseTransformPoint(drawingTransform, b),
+          ]);
+        }
+      }
+
+      if (isOpeningPassable(op.base)) {
+        movementSegments.push(oneWaySeg);
+      }
     }
 
-    const movement = WallHelpers.drawingToPolylines(
-      drawing,
-      this.reconciler.CanvasKit,
-      openings,
-      isMovementOpeningPassable
-    );
     return {
       localPolylines: vision.localPolylines,
-      visionWorldPolylines: vision.worldPolylines,
-      movementWorldPolylines: movement.worldPolylines,
+      oneWayLocalPolylines,
+      visionSegments,
+      movementSegments,
     };
   }
 
-  private buildWallsAndSegments(drawing: Drawing): Wall[] {
-    const { localPolylines, visionWorldPolylines, movementWorldPolylines } =
-      this.computePolylines(drawing);
+  private buildWallsAndSegments(drawing: Drawing): {
+    doubleSided: Wall[];
+    oneWay: Wall[];
+  } {
+    const {
+      localPolylines,
+      oneWayLocalPolylines,
+      visionSegments,
+      movementSegments,
+    } = this.computeGeometry(drawing);
 
-    this.visionSegments = polylinesToSegments(visionWorldPolylines, true);
-    this.movementSegments =
-      movementWorldPolylines === visionWorldPolylines
-        ? this.visionSegments
-        : polylinesToSegments(movementWorldPolylines, true);
+    this.visionSegments = visionSegments;
+    this.movementSegments = movementSegments;
 
-    return localPolylines.map((polyline) =>
-      this.polylineToWall(drawing, polyline)
-    );
+    return {
+      doubleSided: localPolylines.map((polyline) =>
+        this.polylineToWall(drawing, polyline, true)
+      ),
+      oneWay: oneWayLocalPolylines.map((polyline) =>
+        this.polylineToWall(drawing, polyline, false)
+      ),
+    };
   }
 
-  private polylineToWall(drawing: Drawing, polyline: Vector2[]): Wall {
+  private polylineToWall(
+    drawing: Drawing,
+    polyline: Vector2[],
+    doubleSided: boolean
+  ): Wall {
     return buildWall()
       .points(polyline)
+      .doubleSided(doubleSided)
       .attachedTo(drawing.id)
       .position(drawing.position)
       .rotation(drawing.rotation)

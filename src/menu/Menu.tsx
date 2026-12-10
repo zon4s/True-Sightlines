@@ -317,10 +317,18 @@ function MenuControls({
             onChange={(_, v) => v && handleTypeChange(v)}
             fullWidth
           >
-            <ToggleButton value="PRIMARY" aria-label="primary">
+            <ToggleButton
+              value="PRIMARY"
+              aria-label="primary"
+              title={t(lang, "lightPrimaryTooltip")}
+            >
               <LightPrimary />
             </ToggleButton>
-            <ToggleButton value="SECONDARY" aria-label="secondary">
+            <ToggleButton
+              value="SECONDARY"
+              aria-label="secondary"
+              title={t(lang, "lightSecondaryTooltip")}
+            >
               <LightSecondary />
             </ToggleButton>
           </ToggleButtonGroup>

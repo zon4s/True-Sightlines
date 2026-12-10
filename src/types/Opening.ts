@@ -8,6 +8,8 @@ export interface ContourMarker {
 }
 
 export type OpeningKind = "door" | "window";
+export type OpeningDirection = "both" | "up" | "down";
+export type BulkOpeningScope = "all" | "locked" | "secret";
 
 export interface Opening {
   id: string;
@@ -22,6 +24,8 @@ export interface Opening {
   locked: boolean;
   /** Hides opening icons from players until cleared by GM. */
   secret: boolean;
+  /** Controls bidirectional or one-way passage/vision behavior. */
+  direction: OpeningDirection;
 }
 
 export type OpeningAction =
@@ -29,7 +33,10 @@ export type OpeningAction =
   | "toggle-sight"
   | "toggle-passage"
   | "toggle-locked"
-  | "toggle-secret";
+  | "toggle-secret"
+  | "set-direction-both"
+  | "set-direction-up"
+  | "set-direction-down";
 
 export interface OpeningActionResult {
   changed: boolean;
@@ -87,6 +94,7 @@ export function createOpening(
     passable: false,
     locked: false,
     secret: false,
+    direction: "both",
   };
 }
 
@@ -113,6 +121,13 @@ function normalizeOpeningKind(value: unknown): OpeningKind | null {
     return "window";
   }
   return null;
+}
+
+function normalizeOpeningDirection(value: unknown): OpeningDirection {
+  if (value === "up" || value === "down" || value === "both") {
+    return value;
+  }
+  return "both";
 }
 
 function parseOpening(value: unknown): Opening | null {
@@ -147,6 +162,7 @@ function parseOpening(value: unknown): Opening | null {
     passable,
     locked: typeof raw.locked === "boolean" ? raw.locked : false,
     secret: typeof raw.secret === "boolean" ? raw.secret : false,
+    direction: normalizeOpeningDirection(raw.direction),
   };
 }
 
@@ -186,6 +202,7 @@ export function readOpenings(metadata: Metadata): Opening[] {
         passable: open,
         locked: false,
         secret: false,
+        direction: "both",
       });
     }
     return migrated;
@@ -206,9 +223,35 @@ export function applyOpeningAction(
     if (opening.locked) {
       return { changed: false, reason: "locked", opening };
     }
-    if (action === "toggle-locked" || action === "toggle-secret") {
+    if (
+      action === "toggle-locked" ||
+      action === "toggle-secret" ||
+      action === "set-direction-both" ||
+      action === "set-direction-up" ||
+      action === "set-direction-down"
+    ) {
       return { changed: false, reason: "forbidden", opening };
     }
+  }
+
+  if (
+    action === "set-direction-both" ||
+    action === "set-direction-up" ||
+    action === "set-direction-down"
+  ) {
+    const nextDirection: OpeningDirection =
+      action === "set-direction-up"
+        ? "up"
+        : action === "set-direction-down"
+          ? "down"
+          : "both";
+    if (opening.direction === nextDirection) {
+      return { changed: false, opening };
+    }
+    return {
+      changed: true,
+      opening: { ...opening, direction: nextDirection },
+    };
   }
 
   if (action === "toggle-locked") {
@@ -257,4 +300,37 @@ export function applyOpeningAction(
   }
 
   return { changed: false, reason: "invalid", opening };
+}
+
+export function applyBulkOpeningState(
+  openings: Opening[],
+  open: boolean,
+  scope: BulkOpeningScope
+): { openings: Opening[]; changed: boolean } {
+  let changed = false;
+  const next = openings.map((opening) => {
+    const matches =
+      scope === "all" ||
+      (scope === "locked" && opening.locked) ||
+      (scope === "secret" && opening.secret);
+    if (!matches) {
+      return opening;
+    }
+
+    if (isWindowKind(opening.kind)) {
+      if (opening.open === open) {
+        return opening;
+      }
+      changed = true;
+      return { ...opening, open };
+    }
+
+    if (opening.open === open && opening.passable === open) {
+      return opening;
+    }
+    changed = true;
+    return { ...opening, open, passable: open };
+  });
+
+  return { openings: next, changed };
 }

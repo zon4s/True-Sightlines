@@ -1,45 +1,14 @@
 # True Sightlines
 
-A fast, streamlined dynamic fog and sightline extension for [Owlbear Rodeo](https://www.owlbear.rodeo/), built on the official `dynamic-fog` architecture with interactive doors and windows, configurable interaction distance, EN/RU localization, customizable hotkeys, and physical token movement blocking.
+A streamlined dynamic fog and sightline extension for [Owlbear Rodeo](https://www.owlbear.rodeo/), focused on responsive performance and clean controls.
 
 ## Features
 
-- **Unified Fog Toolbar Modes**:
-  - **Line**: Grid-snapped straight fog wall lines.
-  - **Door (`O`)**: Player-interactive door in line of sight with GM `Locked` and `Secret` controls.
-  - **Window (`W`)**: Independent **Sight** (vision/fog) and **Passage** (physical movement) toggles (`Passage` locks automatically when `Sight` is closed while preserving its previous setting), plus GM `Locked` and `Secret` controls.
-- **Settings Panel (Action Popover)**:
-  - **Language Switching (`EN` / `RU`)**: Room-wide default set by the GM, with optional per-user local override.
-  - **Interaction Distance**: Optional limit in feet (`min: 1`, no upper cap) measured from player token centers to the portal center, with toast notifications when out of range.
-  - **Customizable Controls & Hotkeys**: Configurable GM mouse bindings and tool shortcuts, plus Player single/double-click mode and **Quick Interact** hotkey (`E` by default).
-- **Physical Movement Blocking**: Prevents player tokens from crossing walls, closed doors, and blocked windows while letting GMs move freely.
-- **Dynamic Lighting**: Full support for Primary/Secondary lights, cones, soft/hard falloff, and grid-unit range settings.
-- **Performance Focused**: Geometry signature caching, AABB dirty-wall filtering, cached local billboards, zero-MUI opening popover, and deterministic CanvasKit WASM cleanup.
-
-## Documentation
-
-- [Architecture](docs/architecture.md)
-- [Data Model](docs/data-model.md)
-- [User Guide](docs/user-guide.md)
-
-## Development
-
-Requires **Node.js LTS**.
-
-```bash
-npm install
-npm test
-npm run lint
-npm run build
-```
-
-To run the local extension dev server for Owlbear Rodeo:
-
-```bash
-npm run dev
-```
-
-Load the local manifest URL (`http://localhost:5173/manifest.json`) in an Owlbear Rodeo room.
+- **Fog Tools**: Grid-snapped **Line**, **Door** (`O`), and **Window** (`G`) modes (`L` for Line) in the Fog toolbar.
+- **Interactive Doors & Windows**: Players can toggle doors and control window **Sight** and **Passage** directly from line-of-sight icons, or use Quick Interact (`E`).
+- **One-Way Portals**: Doors and windows can allow vision and movement in both directions or only **Up** / **Down**.
+- **GM Controls**: Locked and Secret states, interaction distance limits, bulk Open/Close All controls, and customizable hotkeys.
+- **Localization**: Full English (`EN`) and Russian (`RU`) interface support.
 
 ## License
 

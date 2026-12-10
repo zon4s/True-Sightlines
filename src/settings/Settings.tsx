@@ -18,6 +18,11 @@ import styled from "@mui/material/styles/styled";
 import NumberField from "../menu/util/NumberField";
 import { t, TranslationDictionary } from "../i18n/translations";
 import {
+  applyBulkOpeningState,
+  BulkOpeningScope,
+  readOpenings,
+} from "../types/Opening";
+import {
   ClickModifierBinding,
   DEFAULT_GM_CONTROLS,
   DEFAULT_PLAYER_CONTROLS,
@@ -40,6 +45,7 @@ import {
   SETTINGS_CHANGED_CHANNEL,
   UserLanguagePref,
 } from "../types/Settings";
+import { getPluginId } from "../util/getPluginId";
 
 const SectionTitle = styled(Typography)(({ theme }) => ({
   fontSize: "0.7rem",
@@ -52,7 +58,18 @@ const SectionTitle = styled(Typography)(({ theme }) => ({
 const FieldLabel = styled(Typography)(({ theme }) => ({
   fontSize: "0.8rem",
   color: theme.palette.text.primary,
+  whiteSpace: "nowrap",
 }));
+
+const SELECT_ARROW_SX = {
+  "& .MuiSelect-icon": {
+    transform: "rotate(180deg)",
+    transition: "transform 0.15s ease",
+  },
+  "& .MuiSelect-iconOpen": {
+    transform: "rotate(0deg)",
+  },
+} as const;
 
 const BINDING_OPTIONS: {
   value: ClickModifierBinding;
@@ -86,6 +103,8 @@ export function Settings() {
   const [userLangPref, setUserLangPref] = useState<UserLanguagePref>(() =>
     loadUserLanguagePref()
   );
+  const [bulkScope, setBulkScope] = useState<BulkOpeningScope>("all");
+  const [bulkBusy, setBulkBusy] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -125,7 +144,7 @@ export function Settings() {
     const updateHeight = () => {
       const measured = Math.ceil(el.getBoundingClientRect().height);
       if (measured > 0) {
-        void OBR.action.setHeight(Math.min(540, measured));
+        void OBR.action.setHeight(measured);
       }
     };
     updateHeight();
@@ -174,6 +193,42 @@ export function Settings() {
     setUserLangPref(pref);
     saveUserLanguagePref(pref);
     notifySettingsChanged();
+  }
+
+  async function handleBulkSetOpen(open: boolean) {
+    if (role !== "GM" || bulkBusy) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const fogItems = await OBR.scene.items.getItems(
+        (item) => item.layer === "FOG"
+      );
+      const changedIds: string[] = [];
+      for (const item of fogItems) {
+        const openings = readOpenings(item.metadata);
+        if (openings.length === 0) {
+          continue;
+        }
+        const res = applyBulkOpeningState(openings, open, bulkScope);
+        if (res.changed) {
+          changedIds.push(item.id);
+        }
+      }
+      if (changedIds.length > 0) {
+        await OBR.scene.items.updateItems(changedIds, (drafts) => {
+          for (const draft of drafts) {
+            const openings = readOpenings(draft.metadata);
+            const res = applyBulkOpeningState(openings, open, bulkScope);
+            if (res.changed) {
+              draft.metadata[getPluginId("openings")] = res.openings;
+            }
+          }
+        });
+      }
+    } finally {
+      setBulkBusy(false);
+    }
   }
 
   function handleResetLocal() {
@@ -234,6 +289,7 @@ export function Settings() {
           <FormControl size="small" sx={{ minWidth: 145 }}>
             <Select
               value={userLangPref}
+              sx={SELECT_ARROW_SX}
               onChange={(e) =>
                 handleUserLangChange(e.target.value as UserLanguagePref)
               }
@@ -246,12 +302,11 @@ export function Settings() {
         </Stack>
       </Stack>
 
-      <Divider />
-
-      <Stack gap={1}>
-        <SectionTitle>{t(lang, "interactionDistance")}</SectionTitle>
-        {role === "GM" ? (
-          <>
+      {role === "GM" && (
+        <>
+          <Divider />
+          <Stack gap={1}>
+            <SectionTitle>{t(lang, "interactionDistance")}</SectionTitle>
             <FormControlLabel
               control={
                 <Switch
@@ -290,26 +345,61 @@ export function Settings() {
                 }}
               />
             )}
-          </>
-        ) : (
-          <Stack
-            direction="row"
-            alignItems="center"
-            justifyContent="space-between"
-          >
-            <FieldLabel>{t(lang, "distanceFt")}</FieldLabel>
-            <Typography variant="body2" color="text.secondary">
-              {roomSettings.interactionDistanceEnabled
-                ? `${roomSettings.interactionDistanceFt} ft`
-                : t(lang, "unlimited")}
-            </Typography>
           </Stack>
-        )}
-      </Stack>
 
-      {role === "GM" && (
-        <>
           <Divider />
+
+          <Stack gap={1}>
+            <SectionTitle>{t(lang, "bulkActions")}</SectionTitle>
+            <ToggleButtonGroup
+              exclusive
+              fullWidth
+              size="small"
+              value={bulkScope}
+              onChange={(_, v: BulkOpeningScope | null) => v && setBulkScope(v)}
+            >
+              <ToggleButton value="all" sx={{ py: 0.4, fontSize: "0.72rem" }}>
+                {t(lang, "bulkScopeAll")}
+              </ToggleButton>
+              <ToggleButton
+                value="locked"
+                sx={{ py: 0.4, fontSize: "0.72rem" }}
+              >
+                {t(lang, "bulkScopeLocked")}
+              </ToggleButton>
+              <ToggleButton
+                value="secret"
+                sx={{ py: 0.4, fontSize: "0.72rem" }}
+              >
+                {t(lang, "bulkScopeSecret")}
+              </ToggleButton>
+            </ToggleButtonGroup>
+            <Stack direction="row" gap={1}>
+              <Button
+                fullWidth
+                size="small"
+                variant="outlined"
+                color="success"
+                disabled={bulkBusy}
+                onClick={() => void handleBulkSetOpen(true)}
+              >
+                {t(lang, "openAll")}
+              </Button>
+              <Button
+                fullWidth
+                size="small"
+                variant="outlined"
+                color="warning"
+                disabled={bulkBusy}
+                onClick={() => void handleBulkSetOpen(false)}
+              >
+                {t(lang, "closeAll")}
+              </Button>
+            </Stack>
+          </Stack>
+
+          <Divider />
+
           <Stack gap={1}>
             <SectionTitle>{t(lang, "gmControls")}</SectionTitle>
 
@@ -317,8 +407,8 @@ export function Settings() {
               [
                 ["doorToggle", "doorToggle"],
                 ["doorMenu", "doorMenu"],
-                ["windowMenu", "windowMenu"],
                 ["windowSightToggle", "windowSight"],
+                ["windowMenu", "windowMenu"],
                 ["deleteOpening", "deleteOpening"],
               ] as const
             ).map(([field, labelKey]) => (
@@ -333,6 +423,7 @@ export function Settings() {
                 <FormControl size="small" sx={{ minWidth: 132 }}>
                   <Select
                     value={gmControls[field]}
+                    sx={SELECT_ARROW_SX}
                     onChange={(e) =>
                       updateGmControls({
                         [field]: e.target.value as ClickModifierBinding,
@@ -371,6 +462,7 @@ export function Settings() {
             </SectionTitle>
             <Stack direction="row" gap={1}>
               <TextField
+                fullWidth
                 label={t(lang, "door")}
                 size="small"
                 value={gmControls.doorShortcut}
@@ -379,9 +471,13 @@ export function Settings() {
                     doorShortcut: sanitizeShortcut(e.target.value, ""),
                   })
                 }
-                inputProps={{ maxLength: 1, style: { textAlign: "center" } }}
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { maxLength: 1, style: { textAlign: "center" } },
+                }}
               />
               <TextField
+                fullWidth
                 label={t(lang, "window")}
                 size="small"
                 value={gmControls.windowShortcut}
@@ -390,9 +486,13 @@ export function Settings() {
                     windowShortcut: sanitizeShortcut(e.target.value, ""),
                   })
                 }
-                inputProps={{ maxLength: 1, style: { textAlign: "center" } }}
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { maxLength: 1, style: { textAlign: "center" } },
+                }}
               />
               <TextField
+                fullWidth
                 label={t(lang, "line")}
                 size="small"
                 value={gmControls.lineShortcut}
@@ -401,7 +501,10 @@ export function Settings() {
                     lineShortcut: sanitizeShortcut(e.target.value, ""),
                   })
                 }
-                inputProps={{ maxLength: 1, style: { textAlign: "center" } }}
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { maxLength: 1, style: { textAlign: "center" } },
+                }}
               />
             </Stack>
           </Stack>
@@ -427,10 +530,16 @@ export function Settings() {
               v && updatePlayerControls({ clickMode: v })
             }
           >
-            <ToggleButton value="single">
+            <ToggleButton
+              value="single"
+              sx={{ px: 1.25, py: 0.4, fontSize: "0.72rem" }}
+            >
               {t(lang, "singleClick")}
             </ToggleButton>
-            <ToggleButton value="double">
+            <ToggleButton
+              value="double"
+              sx={{ px: 1.25, py: 0.4, fontSize: "0.72rem" }}
+            >
               {t(lang, "doubleClick")}
             </ToggleButton>
           </ToggleButtonGroup>
@@ -451,7 +560,9 @@ export function Settings() {
               })
             }
             sx={{ width: 64 }}
-            inputProps={{ maxLength: 1, style: { textAlign: "center" } }}
+            slotProps={{
+              htmlInput: { maxLength: 1, style: { textAlign: "center" } },
+            }}
           />
         </Stack>
       </Stack>

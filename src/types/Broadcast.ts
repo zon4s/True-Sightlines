@@ -2,6 +2,7 @@
 import { getPluginId } from "../util/getPluginId";
 
 export const OPENING_ACTION_CHANNEL = getPluginId("opening-action");
+export const OPENING_POPOVER_ID = getPluginId("opening-menu");
 
 export type PlayerOpeningAction =
   | "toggle-open"

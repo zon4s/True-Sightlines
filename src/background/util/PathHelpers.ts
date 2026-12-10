@@ -360,6 +360,43 @@ export class PathHelpers {
     return null;
   }
 
+  static getSkPathEndpoints(
+    CanvasKit: CanvasKit,
+    skPath: SkPath,
+    contour = 0
+  ): [Vector2, Vector2] | null {
+    const iter = new CanvasKit.ContourMeasureIter(skPath, false, 1);
+    try {
+      let measure = iter.next();
+      let i = 0;
+      while (measure !== null) {
+        if (i !== contour) {
+          measure.delete();
+          measure = iter.next();
+          i++;
+        } else {
+          try {
+            const len = measure.length();
+            if (len < 1e-4) {
+              return null;
+            }
+            const start = measure.getPosTan(0);
+            const end = measure.getPosTan(len);
+            return [
+              { x: start[0], y: start[1] },
+              { x: end[0], y: end[1] },
+            ];
+          } finally {
+            measure.delete();
+          }
+        }
+      }
+    } finally {
+      iter.delete();
+    }
+    return null;
+  }
+
   static shapeToSkPath(CanvasKit: CanvasKit, shape: Shape, out?: SkPath) {
     const skPath = out ?? new CanvasKit.Path();
     if (shape.shapeType === "RECTANGLE") {

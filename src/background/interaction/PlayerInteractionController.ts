@@ -1,6 +1,7 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import OBR, { Player, Vector2 } from "@owlbear-rodeo/sdk";
 import { t } from "../../i18n/translations";
+import { OPENING_POPOVER_ID } from "../../types/Broadcast";
 import { Opening } from "../../types/Opening";
 import {
   Language,
@@ -17,9 +18,9 @@ import { isWithinInteractionDistance } from "../util/Geometry";
 import { sendOpeningAction } from "./BroadcastController";
 import { playLockedSound } from "./SoundEffects";
 
-export const OPENING_POPOVER_ID = getPluginId("opening-menu");
 const QUICK_INTERACT_ACTION_ID = getPluginId("player-quick-interact");
 const DOUBLE_CLICK_WINDOW_MS = 400;
+const NOTIFICATION_COOLDOWN_MS = 600;
 
 export async function openOpeningPopover(
   wallId: string,
@@ -38,16 +39,17 @@ export async function openOpeningPopover(
     passable: opening.passable ? "1" : "0",
     locked: opening.locked ? "1" : "0",
     secret: opening.secret ? "1" : "0",
+    dir: opening.direction,
     lang,
   });
 
   const height =
-    role === "PLAYER" ? 112 : opening.kind === "door" ? 164 : 204;
+    role === "PLAYER" ? 116 : opening.kind === "door" ? 216 : 254;
 
   await OBR.popover.open({
     id: OPENING_POPOVER_ID,
     url: `/opening-menu.html?${params.toString()}`,
-    width: 228,
+    width: 236,
     height,
     anchorPosition: {
       left: Math.round(screenPos.x),
@@ -82,6 +84,8 @@ export class PlayerInteractionController {
   private gridDpi = 150;
   private gridScaleMultiplier = 5;
   private lastClick: { key: string; timestamp: number } | null = null;
+  private lastNotificationId: string | null = null;
+  private lastNotificationAt = 0;
 
   constructor(options: PlayerInteractionOptions) {
     this.reconciler = options.reconciler;
@@ -121,6 +125,8 @@ export class PlayerInteractionController {
     }
     this.active = false;
     this.lastClick = null;
+    this.lastNotificationId = null;
+    this.lastNotificationAt = 0;
     this.unsubscribePlayer?.();
     this.unsubscribeGrid?.();
     this.unsubscribeSceneReady?.();
@@ -166,9 +172,19 @@ export class PlayerInteractionController {
     }
   }
 
-  private getPlayerTokenCenters(): Vector2[] {
+  private getMaxDistancePx(room: RoomSettings): number {
+    return (
+      (room.interactionDistanceFt / (this.gridScaleMultiplier || 5)) *
+      this.gridDpi
+    );
+  }
+
+  private getPlayerTokenCenters(selectedIds?: string[]): Vector2[] {
     const playerId = OBR.player.id;
     const items = this.reconciler.getItems();
+    const selectedSet =
+      selectedIds && selectedIds.length > 0 ? new Set(selectedIds) : null;
+    const selected: Vector2[] = [];
     const owned: Vector2[] = [];
     const fallbackLit: Vector2[] = [];
 
@@ -179,6 +195,9 @@ export class PlayerInteractionController {
       ) {
         continue;
       }
+      if (selectedSet?.has(item.id)) {
+        selected.push(item.position);
+      }
       if (playerId && item.createdUserId === playerId) {
         owned.push(item.position);
       } else if (getPluginId("light") in item.metadata) {
@@ -186,23 +205,68 @@ export class PlayerInteractionController {
       }
     }
 
+    if (selected.length > 0) {
+      return selected;
+    }
     return owned.length > 0 ? owned : fallbackLit;
+  }
+
+  private async showFeedbackNotification(
+    message: string,
+    variant: "INFO" | "WARNING"
+  ): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastNotificationAt < NOTIFICATION_COOLDOWN_MS) {
+      return;
+    }
+    this.lastNotificationAt = now;
+    if (this.lastNotificationId) {
+      await OBR.notification.close(this.lastNotificationId);
+      this.lastNotificationId = null;
+    }
+    this.lastNotificationId = await OBR.notification.show(message, variant);
   }
 
   private async triggerQuickInteract(): Promise<void> {
     if (!this.active) {
       return;
     }
-    const visibleHandles = this.overlay.getVisibleHandles();
+    const room = this.getRoomSettings();
+    const selectedIds = await OBR.player.getSelection();
+    const tokenCenters = this.getPlayerTokenCenters(selectedIds);
+    const maxDistancePx = room.interactionDistanceEnabled
+      ? this.getMaxDistancePx(room)
+      : 0;
+
+    const visibleHandles = this.overlay
+      .getVisibleHandles()
+      .filter((h) => !h.opening.secret);
+
     if (visibleHandles.length === 0) {
       return;
     }
 
-    const tokenCenters = this.getPlayerTokenCenters();
-    let bestHandle = visibleHandles[0];
+    let candidates = visibleHandles;
+    if (room.interactionDistanceEnabled) {
+      if (tokenCenters.length === 0) {
+        return;
+      }
+      candidates = visibleHandles.filter((handle) =>
+        isWithinInteractionDistance(
+          tokenCenters,
+          handle.worldCenter,
+          maxDistancePx
+        )
+      );
+      if (candidates.length === 0) {
+        return;
+      }
+    }
+
+    let bestHandle: PlayerOpeningHandle | null = null;
     if (tokenCenters.length > 0) {
       let bestDistSq = Infinity;
-      for (const handle of visibleHandles) {
+      for (const handle of candidates) {
         for (const pos of tokenCenters) {
           const dx = pos.x - handle.worldCenter.x;
           const dy = pos.y - handle.worldCenter.y;
@@ -213,9 +277,15 @@ export class PlayerInteractionController {
           }
         }
       }
+    } else {
+      bestHandle = candidates[0] ?? null;
     }
 
-    await this.interactWithHandle(bestHandle);
+    if (!bestHandle) {
+      return;
+    }
+
+    await this.interactWithHandle(bestHandle, "quick");
   }
 
   private async handlePlayerChange(player: Player): Promise<void> {
@@ -254,10 +324,13 @@ export class PlayerInteractionController {
       this.lastClick = null;
     }
 
-    await this.interactWithHandle(target);
+    await this.interactWithHandle(target, "click");
   }
 
-  private async interactWithHandle(target: PlayerOpeningHandle): Promise<void> {
+  private async interactWithHandle(
+    target: PlayerOpeningHandle,
+    mode: "click" | "quick"
+  ): Promise<void> {
     if (target.opening.secret) {
       return;
     }
@@ -266,9 +339,7 @@ export class PlayerInteractionController {
     const lang = this.getLanguage();
 
     if (room.interactionDistanceEnabled) {
-      const maxDistancePx =
-        (room.interactionDistanceFt / (this.gridScaleMultiplier || 5)) *
-        this.gridDpi;
+      const maxDistancePx = this.getMaxDistancePx(room);
       const tokenCenters = this.getPlayerTokenCenters();
       if (
         !isWithinInteractionDistance(
@@ -277,16 +348,15 @@ export class PlayerInteractionController {
           maxDistancePx
         )
       ) {
-        await OBR.notification.show(
-          t(lang, "tooFar", { distance: room.interactionDistanceFt }),
-          "INFO"
-        );
+        playLockedSound();
+        await this.showFeedbackNotification(t(lang, "tooFar"), "INFO");
         return;
       }
     }
 
     if (target.opening.locked) {
       playLockedSound();
+      await this.showFeedbackNotification(t(lang, "locked"), "WARNING");
       return;
     }
 
@@ -295,6 +365,12 @@ export class PlayerInteractionController {
         wallId: target.wallId,
         openingId: target.openingId,
         action: "toggle-open",
+      });
+    } else if (mode === "quick") {
+      await sendOpeningAction({
+        wallId: target.wallId,
+        openingId: target.openingId,
+        action: "toggle-sight",
       });
     } else {
       await openOpeningPopover(

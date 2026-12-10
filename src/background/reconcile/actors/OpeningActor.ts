@@ -12,7 +12,7 @@ import {
 } from "../../../types/Opening";
 import { PathHelpers } from "../../util/PathHelpers";
 import { transformPoint } from "../../util/math";
-import { AABB } from "../../util/Geometry";
+import { AABB, canonicalizeUpNormal } from "../../util/Geometry";
 import { OpeningComponent } from "../../util/WallHelpers";
 
 function getGeometrySignature(drawing: Drawing): string {
@@ -118,6 +118,7 @@ export class OpeningActor extends Actor {
           prevById.delete(nextOpening.id);
           const blockingChanged =
             existing.base.open !== nextOpening.open ||
+            existing.base.direction !== nextOpening.direction ||
             isOpeningPassable(existing.base) !== isOpeningPassable(nextOpening);
           existing.base = nextOpening;
           nextComponents.push(existing);
@@ -221,6 +222,16 @@ export class OpeningActor extends Actor {
       this.reconciler.CanvasKit,
       segment
     );
+    const localEndpoints = PathHelpers.getSkPathEndpoints(
+      this.reconciler.CanvasKit,
+      segment
+    );
+    const worldEndpoints: [Vector2, Vector2] | null = localEndpoints
+      ? [
+          transformPoint(transform, localEndpoints[0]),
+          transformPoint(transform, localEndpoints[1]),
+        ]
+      : null;
 
     let worldCenter: Vector2 | null = null;
     let worldNormal: Vector2 | null = null;
@@ -232,7 +243,7 @@ export class OpeningActor extends Actor {
       const ty = worldPlusTangent.y - worldCenter.y;
       const len = Math.hypot(tx, ty);
       if (len > 1e-6) {
-        worldNormal = { x: -ty / len, y: tx / len };
+        worldNormal = canonicalizeUpNormal({ x: -ty / len, y: tx / len });
       } else {
         worldNormal = { x: 0, y: -1 };
       }
@@ -257,6 +268,7 @@ export class OpeningActor extends Actor {
       worldBounds,
       worldCenter,
       worldNormal,
+      worldEndpoints,
       wallStrokeWidth: drawing.style.strokeWidth,
     };
   }

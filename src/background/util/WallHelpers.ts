@@ -15,6 +15,7 @@ export interface OpeningComponent {
   worldBounds: AABB | null;
   worldCenter: Vector2 | null;
   worldNormal: Vector2 | null;
+  worldEndpoints: [Vector2, Vector2] | null;
   wallStrokeWidth: number;
 }
 

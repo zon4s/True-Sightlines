@@ -50,13 +50,13 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
 export const DEFAULT_GM_CONTROLS: GmControlsSettings = {
   doorToggle: "click",
   doorMenu: "shift-click",
-  windowMenu: "click",
-  windowSightToggle: "shift-click",
+  windowMenu: "shift-click",
+  windowSightToggle: "click",
   deleteOpening: "alt-click",
-  doubleClickDelete: true,
+  doubleClickDelete: false,
   doorShortcut: "O",
-  windowShortcut: "W",
-  lineShortcut: "",
+  windowShortcut: "G",
+  lineShortcut: "L",
 };
 
 export const DEFAULT_PLAYER_CONTROLS: PlayerControlsSettings = {

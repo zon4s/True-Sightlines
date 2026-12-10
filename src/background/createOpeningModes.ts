@@ -118,7 +118,10 @@ export async function createOpeningModes(
           : null;
       }
 
-      const hit = getIntersection(event.pointerPosition);
+      const snappedPos = await OBR.scene.grid.snapPosition(
+        event.pointerPosition
+      );
+      const hit = getIntersection(snappedPos);
       if (!hit) {
         return;
       }
@@ -382,7 +385,10 @@ export async function createOpeningModes(
         if (!startId || !target) {
           return;
         }
-        const hit = getIntersection(event.pointerPosition);
+        const snappedPos = await OBR.scene.grid.snapPosition(
+          event.pointerPosition
+        );
+        const hit = getIntersection(snappedPos);
         if (!hit) {
           return;
         }
@@ -397,7 +403,10 @@ export async function createOpeningModes(
         if (!endId || !target || !startHit || !subpathId) {
           return;
         }
-        const hit = getIntersection(event.pointerPosition);
+        const snappedPos = await OBR.scene.grid.snapPosition(
+          event.pointerPosition
+        );
+        const hit = getIntersection(snappedPos);
         if (!hit || hit.contour.index !== startHit.contour.index) {
           return;
         }

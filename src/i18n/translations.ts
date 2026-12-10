@@ -13,6 +13,14 @@ export interface TranslationDictionary {
   passage: string;
   open: string;
   closed: string;
+  sightOpen: string;
+  sightClosed: string;
+  passageOpen: string;
+  passageBlocked: string;
+  direction: string;
+  directionBoth: string;
+  directionUp: string;
+  directionDown: string;
   passable: string;
   blocked: string;
   locked: string;
@@ -27,6 +35,8 @@ export interface TranslationDictionary {
   rotate: string;
   remove: string;
   removeLight: string;
+  lightPrimaryTooltip: string;
+  lightSecondaryTooltip: string;
   settings: string;
   language: string;
   roomDefault: string;
@@ -36,6 +46,12 @@ export interface TranslationDictionary {
   limitInteractionDistance: string;
   distanceFt: string;
   unlimited: string;
+  bulkActions: string;
+  bulkScopeAll: string;
+  bulkScopeLocked: string;
+  bulkScopeSecret: string;
+  openAll: string;
+  closeAll: string;
   gmControls: string;
   doorToggle: string;
   doorMenu: string;
@@ -69,6 +85,14 @@ const EN: TranslationDictionary = {
   passage: "Passage",
   open: "Open",
   closed: "Closed",
+  sightOpen: "Sight Open",
+  sightClosed: "Sight Closed",
+  passageOpen: "Passage Open",
+  passageBlocked: "Passage Blocked",
+  direction: "Direction",
+  directionBoth: "Both",
+  directionUp: "Up",
+  directionDown: "Down",
   passable: "Passable",
   blocked: "Blocked",
   locked: "Locked",
@@ -83,16 +107,25 @@ const EN: TranslationDictionary = {
   rotate: "Rotate",
   remove: "Remove",
   removeLight: "Remove Light",
+  lightPrimaryTooltip: "Primary vision: reveals fog on its own",
+  lightSecondaryTooltip:
+    "Secondary light: illuminates fog only when seen by a Primary light",
   settings: "Settings",
   language: "Language",
   roomDefault: "Room Default",
   roomLanguage: "Room Language",
   myLanguage: "My Language",
   interactionDistance: "Interaction Distance",
-  limitInteractionDistance: "Limit Interaction Distance",
-  distanceFt: "Distance (ft)",
+  limitInteractionDistance: "Limit Distance",
+  distanceFt: "Distance",
   unlimited: "Unlimited",
-  gmControls: "GM Controls",
+  bulkActions: "Bulk Actions",
+  bulkScopeAll: "All",
+  bulkScopeLocked: "Locked",
+  bulkScopeSecret: "Secret",
+  openAll: "Open All",
+  closeAll: "Close All",
+  gmControls: "Hotkeys",
   doorToggle: "Door Toggle",
   doorMenu: "Door Menu",
   windowMenu: "Window Menu",
@@ -100,17 +133,17 @@ const EN: TranslationDictionary = {
   deleteOpening: "Delete Opening",
   doubleClickToDelete: "Double-click to Delete",
   toolShortcuts: "Tool Shortcuts",
-  playerControls: "Player Controls",
-  clickMode: "Click Mode",
-  singleClick: "Single Click",
-  doubleClick: "Double Click",
-  quickInteractKey: "Quick Interact Key",
+  playerControls: "Controls",
+  clickMode: "Icon Click",
+  singleClick: "Single",
+  doubleClick: "Double",
+  quickInteractKey: "Quick Interact",
   bindingClick: "Click",
   bindingShiftClick: "Shift + Click",
   bindingCtrlClick: "Ctrl + Click",
   bindingAltClick: "Alt + Click",
   resetDefaults: "Reset Defaults",
-  tooFar: "Too far to interact (max {distance} ft)",
+  tooFar: "Too Far",
 };
 
 const RU: TranslationDictionary = {
@@ -125,7 +158,15 @@ const RU: TranslationDictionary = {
   passage: "Проход",
   open: "Открыто",
   closed: "Закрыто",
-  passable: "Проходимо",
+  sightOpen: "Обзор открыт",
+  sightClosed: "Обзор закрыт",
+  passageOpen: "Проход свободен",
+  passageBlocked: "Проход закрыт",
+  direction: "Направление",
+  directionBoth: "Обе",
+  directionUp: "Вверх",
+  directionDown: "Вниз",
+  passable: "Свободен",
   blocked: "Закрыт",
   locked: "Заперто",
   unlocked: "Не заперто",
@@ -139,6 +180,9 @@ const RU: TranslationDictionary = {
   rotate: "Повернуть",
   remove: "Убрать",
   removeLight: "Убрать свет",
+  lightPrimaryTooltip: "Основное зрение: самостоятельно рассеивает туман",
+  lightSecondaryTooltip:
+    "Вторичный свет: освещает туман только в прямой видимости основного зрения",
   settings: "Настройки",
   language: "Язык",
   roomDefault: "Язык комнаты",
@@ -146,9 +190,15 @@ const RU: TranslationDictionary = {
   myLanguage: "Мой язык",
   interactionDistance: "Дистанция открытия",
   limitInteractionDistance: "Ограничить дистанцию",
-  distanceFt: "Дистанция (фт.)",
+  distanceFt: "Дистанция",
   unlimited: "Без ограничений",
-  gmControls: "Управление мастера",
+  bulkActions: "Массовое управление",
+  bulkScopeAll: "Все",
+  bulkScopeLocked: "Запертые",
+  bulkScopeSecret: "Скрытые",
+  openAll: "Открыть все",
+  closeAll: "Закрыть все",
+  gmControls: "Горячие клавиши",
   doorToggle: "Переключить дверь",
   doorMenu: "Меню двери",
   windowMenu: "Меню окна",
@@ -156,17 +206,17 @@ const RU: TranslationDictionary = {
   deleteOpening: "Удалить проём",
   doubleClickToDelete: "Удаление двойным кликом",
   toolShortcuts: "Клавиши инструментов",
-  playerControls: "Управление игрока",
-  clickMode: "Режим клика",
-  singleClick: "Одиночный клик",
-  doubleClick: "Двойной клик",
-  quickInteractKey: "Клавиша взаимодействия",
+  playerControls: "Управление",
+  clickMode: "Клик по иконке",
+  singleClick: "Одиночный",
+  doubleClick: "Двойной",
+  quickInteractKey: "Быстрое действие",
   bindingClick: "Клик",
   bindingShiftClick: "Shift + Клик",
   bindingCtrlClick: "Ctrl + Клик",
   bindingAltClick: "Alt + Клик",
   resetDefaults: "Сбросить настройки",
-  tooFar: "Слишком далеко (макс. {distance} фт.)",
+  tooFar: "Слишком далеко",
 };
 
 const DICTIONARIES: Record<Language, TranslationDictionary> = {

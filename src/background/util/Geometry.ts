@@ -1,5 +1,6 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import { LightType, Vector2 } from "@owlbear-rodeo/sdk";
+import { OpeningDirection } from "../../types/Opening";
 
 export interface AABB {
   minX: number;
@@ -12,6 +13,8 @@ export interface Segment2D {
   a: Vector2;
   b: Vector2;
   bounds: AABB;
+  /** Unit vector specifying allowed travel/sight direction for one-way barriers. */
+  allowedDir?: Vector2;
 }
 
 export interface LightSource {
@@ -129,6 +132,39 @@ export function segmentsIntersect(
   return null;
 }
 
+export function canonicalizeUpNormal(normal: Vector2): Vector2 {
+  const len = Math.hypot(normal.x, normal.y);
+  if (len < EPSILON) {
+    return { x: 0, y: -1 };
+  }
+  let nx = normal.x / len;
+  let ny = normal.y / len;
+  if (Math.abs(ny) > 1e-4) {
+    if (ny > 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+  } else if (nx > 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+  return { x: nx || 0, y: ny || 0 };
+}
+
+export function getAllowedDirectionVector(
+  upNormal: Vector2,
+  direction: OpeningDirection
+): Vector2 | undefined {
+  if (direction === "both") {
+    return undefined;
+  }
+  const canonicalUp = canonicalizeUpNormal(upNormal);
+  if (direction === "up") {
+    return canonicalUp;
+  }
+  return { x: -canonicalUp.x || 0, y: -canonicalUp.y || 0 };
+}
+
 export function isMovementBlocked(
   from: Vector2,
   to: Vector2,
@@ -146,6 +182,12 @@ export function isMovementBlocked(
       continue;
     }
     if (segmentsIntersect(from, to, barrier.a, barrier.b) !== null) {
+      if (barrier.allowedDir) {
+        const dot = dx * barrier.allowedDir.x + dy * barrier.allowedDir.y;
+        if (dot > EPSILON) {
+          continue;
+        }
+      }
       return true;
     }
   }
@@ -188,6 +230,8 @@ export function hasLineOfSight(
   target: Vector2,
   opaqueSegments: Segment2D[]
 ): boolean {
+  const dx = target.x - origin.x;
+  const dy = target.y - origin.y;
   const rayBounds = segmentBounds(origin, target);
   for (const seg of opaqueSegments) {
     if (!boundsOverlap(rayBounds, seg.bounds, 1)) {
@@ -195,6 +239,12 @@ export function hasLineOfSight(
     }
     const t = segmentsIntersect(origin, target, seg.a, seg.b);
     if (t !== null && t > 1e-4 && t < 1 - 1e-4) {
+      if (seg.allowedDir) {
+        const dot = dx * seg.allowedDir.x + dy * seg.allowedDir.y;
+        if (dot > EPSILON) {
+          continue;
+        }
+      }
       return false;
     }
   }

@@ -45,6 +45,9 @@ body,
 }
 
 .ts-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.01em;
@@ -62,16 +65,95 @@ body,
   gap: 6px;
 }
 
+.ts-dir-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ts-dir-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ts-text-muted);
+}
+
+.ts-seg {
+  display: flex;
+  flex-direction: row;
+  border: 1px solid var(--ts-border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--ts-surface);
+}
+
+.ts-seg-btn {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 5px 6px;
+  border: none;
+  border-right: 1px solid var(--ts-border);
+  background: transparent;
+  color: var(--ts-text-muted);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+  white-space: nowrap;
+}
+
+.ts-seg-btn:last-child {
+  border-right: none;
+}
+
+.ts-seg-btn:hover {
+  background: var(--ts-surface-hover);
+  color: var(--ts-text);
+}
+
+.ts-seg-btn--active {
+  background: var(--ts-primary);
+  color: var(--ts-primary-text);
+}
+
+.ts-seg-btn--active:hover {
+  background: var(--ts-primary);
+  color: var(--ts-primary-text);
+  filter: brightness(1.06);
+}
+
 .ts-divider {
   height: 1px;
   background: var(--ts-border);
   margin: 2px 0;
 }
 
+.ts-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.ts-icon--sm {
+  width: 12px;
+  height: 12px;
+}
+
 .ts-btn {
   appearance: none;
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 6px 10px;
   border-radius: 14px;
   border: 1px solid var(--ts-border);
@@ -85,6 +167,11 @@ body,
   cursor: pointer;
   transition: background-color 0.12s ease, opacity 0.12s ease;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ts-btn-label {
   overflow: hidden;
   text-overflow: ellipsis;
 }
