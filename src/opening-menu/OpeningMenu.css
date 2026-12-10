@@ -176,6 +176,16 @@ body,
   text-overflow: ellipsis;
 }
 
+.ts-row .ts-btn {
+  padding: 6px 8px;
+  gap: 5px;
+}
+
+.ts-row .ts-icon {
+  width: 14px;
+  height: 14px;
+}
+
 .ts-btn:hover:not(:disabled) {
   background: var(--ts-surface-hover);
 }

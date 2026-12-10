@@ -49,7 +49,7 @@ export async function openOpeningPopover(
   await OBR.popover.open({
     id: OPENING_POPOVER_ID,
     url: `${import.meta.env.BASE_URL}opening-menu.html?${params.toString()}`,
-    width: 236,
+    width: 268,
     height,
     anchorPosition: {
       left: Math.round(screenPos.x),
