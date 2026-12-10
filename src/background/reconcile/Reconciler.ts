@@ -11,6 +11,7 @@ export class Reconciler {
   private prevItems: Map<string, Item> = new Map();
   private afterReconcileListeners: Set<(items: Item[]) => void> = new Set();
   private subscriptions: VoidFunction[] = [];
+  private ready = false;
 
   patcher: Patcher = new Patcher();
 
@@ -38,6 +39,10 @@ export class Reconciler {
     return [...this.prevItems.values()];
   }
 
+  isReady(): boolean {
+    return this.ready;
+  }
+
   onAfterReconcile(listener: (items: Item[]) => void): () => void {
     this.afterReconcileListeners.add(listener);
     return () => {
@@ -46,6 +51,7 @@ export class Reconciler {
   }
 
   private handleSceneReady = (ready: boolean) => {
+    this.ready = ready;
     this.patcher.setReady(ready);
     if (ready) {
       OBR.scene.items.getItems().then(this.reconcile);

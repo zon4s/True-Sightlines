@@ -25,6 +25,15 @@ import { LightHard } from "./icons/LightHard";
 import { LightPrimary } from "./icons/LightPrimary";
 import { LightSecondary } from "./icons/LightSecondary";
 import { Rotate } from "./icons/Rotate";
+import { t } from "../i18n/translations";
+import {
+  DEFAULT_ROOM_SETTINGS,
+  Language,
+  loadUserLanguagePref,
+  readRoomSettings,
+  resolveEffectiveLanguage,
+  SETTINGS_CHANGED_CHANNEL,
+} from "../types/Settings";
 
 const SmallLabel = styled(FormLabel)({
   fontSize: "0.75rem",
@@ -35,22 +44,63 @@ export function Menu() {
   const [gridScale, setGridScale] = useState<GridScale | null>(null);
   const [gridDpi, setGridDpi] = useState<number | null>(null);
   const [selection, setSelection] = useState<string[] | null>(null);
+  const [lang, setLang] = useState<Language>(() =>
+    resolveEffectiveLanguage(DEFAULT_ROOM_SETTINGS, loadUserLanguagePref())
+  );
 
   useEffect(() => {
     let mounted = true;
     const initialize = async () => {
-      const sel = await OBR.player.getSelection();
-      const scale = await OBR.scene.grid.getScale();
-      const dpi = await OBR.scene.grid.getDpi();
+      const [sel, scale, dpi, roomMeta] = await Promise.all([
+        OBR.player.getSelection(),
+        OBR.scene.grid.getScale(),
+        OBR.scene.grid.getDpi(),
+        OBR.room.getMetadata(),
+      ]);
       if (mounted) {
         setSelection(sel ?? null);
         setGridScale(scale);
         setGridDpi(dpi);
+        setLang(
+          resolveEffectiveLanguage(
+            readRoomSettings(roomMeta),
+            loadUserLanguagePref()
+          )
+        );
       }
     };
     void initialize();
+
+    const unsubRoom = OBR.room.onMetadataChange((meta) => {
+      if (mounted) {
+        setLang(
+          resolveEffectiveLanguage(
+            readRoomSettings(meta),
+            loadUserLanguagePref()
+          )
+        );
+      }
+    });
+    const unsubLocal = OBR.broadcast.onMessage(
+      SETTINGS_CHANGED_CHANNEL,
+      () => {
+        void OBR.room.getMetadata().then((meta) => {
+          if (mounted) {
+            setLang(
+              resolveEffectiveLanguage(
+                readRoomSettings(meta),
+                loadUserLanguagePref()
+              )
+            );
+          }
+        });
+      }
+    );
+
     return () => {
       mounted = false;
+      unsubRoom();
+      unsubLocal();
     };
   }, []);
 
@@ -83,7 +133,12 @@ export function Menu() {
 
   if (items && gridScale && gridDpi) {
     return (
-      <MenuControls items={items} gridScale={gridScale} gridDpi={gridDpi} />
+      <MenuControls
+        items={items}
+        gridScale={gridScale}
+        gridDpi={gridDpi}
+        lang={lang}
+      />
     );
   }
   return <MenuSkeleton />;
@@ -93,10 +148,12 @@ function MenuControls({
   items,
   gridScale,
   gridDpi,
+  lang,
 }: {
   items: Item[];
   gridScale: GridScale;
   gridDpi: number;
+  lang: Language;
 }) {
   const config = useMemo(() => {
     for (const item of items) {
@@ -184,9 +241,9 @@ function MenuControls({
     <Stack px={2} py={1}>
       <Stack gap={1} direction="row" sx={{ mb: 1 }} alignItems="center">
         <FormControl fullWidth>
-          <SmallLabel>Range</SmallLabel>
+          <SmallLabel>{t(lang, "range")}</SmallLabel>
           <NumberField
-            aria-label="Range"
+            aria-label={t(lang, "range")}
             variant="outlined"
             numberToText={(value) =>
               `${((value / gridDpi) * gridScale.parsed.multiplier).toFixed(
@@ -213,7 +270,7 @@ function MenuControls({
           />
         </FormControl>
         <FormControl fullWidth>
-          <SmallLabel>Angle</SmallLabel>
+          <SmallLabel>{t(lang, "angle")}</SmallLabel>
           <ToggleButtonGroup
             exclusive
             aria-label="angle"
@@ -233,7 +290,7 @@ function MenuControls({
       </Stack>
       <Stack gap={1} direction="row" sx={{ mb: 2 }} alignItems="center">
         <FormControl fullWidth>
-          <SmallLabel>Edge</SmallLabel>
+          <SmallLabel>{t(lang, "edge")}</SmallLabel>
           <ToggleButtonGroup
             exclusive
             aria-label="edge"
@@ -251,7 +308,7 @@ function MenuControls({
           </ToggleButtonGroup>
         </FormControl>
         <FormControl fullWidth>
-          <SmallLabel>Type</SmallLabel>
+          <SmallLabel>{t(lang, "type")}</SmallLabel>
           <ToggleButtonGroup
             exclusive
             aria-label="type"
@@ -277,7 +334,7 @@ function MenuControls({
             onClick={() => handleRotationChange((values.rotation + 90) % 360)}
             startIcon={<Rotate />}
           >
-            Rotate
+            {t(lang, "rotate")}
           </Button>
         )}
         <Button
@@ -297,7 +354,7 @@ function MenuControls({
           color="error"
           startIcon={<LightOff />}
         >
-          Remove {isHalfAngle ? "" : "Light"}
+          {isHalfAngle ? t(lang, "remove") : t(lang, "removeLight")}
         </Button>
       </Stack>
     </Stack>

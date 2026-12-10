@@ -4,7 +4,7 @@ import { buildWall, isWall, Item, Vector2, Wall } from "@owlbear-rodeo/sdk";
 import { Actor } from "../Actor";
 import { Reconciler } from "../Reconciler";
 import { Drawing, isDrawing } from "../../../types/Drawing";
-import { Opening } from "../../../types/Opening";
+import { isOpeningPassable, Opening } from "../../../types/Opening";
 import { WallHelpers } from "../../util/WallHelpers";
 import {
   AABB,
@@ -15,7 +15,8 @@ import {
 import { OpeningReactor } from "../reactors/OpeningReactor";
 
 const isVisionOpeningOpen = (opening: Opening) => opening.open;
-const isMovementOpeningPassable = (opening: Opening) => opening.passable;
+const isMovementOpeningPassable = (opening: Opening) =>
+  isOpeningPassable(opening);
 
 export class WallActor extends Actor {
   private walls: string[] = [];
@@ -110,7 +111,7 @@ export class WallActor extends Actor {
 
     // Reuse vision polylines for movement barriers unless an overlapping opening differs
     const hasDivergentOpening = openings.some((op) => {
-      if (op.base.open === op.base.passable) {
+      if (op.base.open === isOpeningPassable(op.base)) {
         return false;
       }
       if (!this.worldBounds || !op.worldBounds) {

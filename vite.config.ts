@@ -21,6 +21,7 @@ export default defineConfig({
       input: {
         menu: resolve(__dirname, "menu.html"),
         openingMenu: resolve(__dirname, "opening-menu.html"),
+        settings: resolve(__dirname, "settings.html"),
         background: resolve(__dirname, "background.html"),
       },
     },

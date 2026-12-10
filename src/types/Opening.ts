@@ -7,11 +7,7 @@ export interface ContourMarker {
   index: number;
 }
 
-export type OpeningKind =
-  | "door"
-  | "window"
-  | "interactive-door"
-  | "interactive-window";
+export type OpeningKind = "door" | "window";
 
 export interface Opening {
   id: string;
@@ -20,11 +16,11 @@ export interface Opening {
   end: ContourMarker;
   /** Allows light and line of sight to pass through. */
   open: boolean;
-  /** Allows tokens to move through physically. */
+  /** Desired passage setting when the opening is open. */
   passable: boolean;
   /** Prevents player interaction and plays a locked sound. */
   locked: boolean;
-  /** Hides interactive opening icons from players until cleared by GM. */
+  /** Hides opening icons from players until cleared by GM. */
   secret: boolean;
 }
 
@@ -37,16 +33,19 @@ export type OpeningAction =
 
 export interface OpeningActionResult {
   changed: boolean;
-  reason?: "locked" | "secret" | "forbidden" | "invalid";
+  reason?: "locked" | "secret" | "forbidden" | "closed" | "invalid";
   opening: Opening;
 }
 
-export function isInteractiveKind(kind: OpeningKind): boolean {
-  return kind === "interactive-door" || kind === "interactive-window";
+export function isWindowKind(kind: OpeningKind): boolean {
+  return kind === "window";
 }
 
-export function isWindowKind(kind: OpeningKind): boolean {
-  return kind === "window" || kind === "interactive-window";
+export function isOpeningPassable(opening: Opening): boolean {
+  if (opening.kind === "window") {
+    return opening.open && opening.passable;
+  }
+  return opening.open;
 }
 
 export function generateOpeningId(): string {
@@ -105,13 +104,15 @@ function isValidContourMarker(value: unknown): value is ContourMarker {
   );
 }
 
-function isOpeningKind(value: unknown): value is OpeningKind {
-  return (
-    value === "door" ||
-    value === "window" ||
-    value === "interactive-door" ||
-    value === "interactive-window"
-  );
+// Migrates legacy interactive-* kinds into unified door/window types
+function normalizeOpeningKind(value: unknown): OpeningKind | null {
+  if (value === "door" || value === "interactive-door") {
+    return "door";
+  }
+  if (value === "window" || value === "interactive-window") {
+    return "window";
+  }
+  return null;
 }
 
 function parseOpening(value: unknown): Opening | null {
@@ -119,10 +120,11 @@ function parseOpening(value: unknown): Opening | null {
     return null;
   }
   const raw = value as Record<string, unknown>;
+  const kind = normalizeOpeningKind(raw.kind);
   if (
     typeof raw.id !== "string" ||
     raw.id.length === 0 ||
-    !isOpeningKind(raw.kind) ||
+    !kind ||
     !isValidContourMarker(raw.start) ||
     !isValidContourMarker(raw.end)
   ) {
@@ -130,7 +132,7 @@ function parseOpening(value: unknown): Opening | null {
   }
 
   const open = typeof raw.open === "boolean" ? raw.open : false;
-  const passable = isWindowKind(raw.kind)
+  const passable = isWindowKind(kind)
     ? typeof raw.passable === "boolean"
       ? raw.passable
       : false
@@ -138,7 +140,7 @@ function parseOpening(value: unknown): Opening | null {
 
   return {
     id: raw.id,
-    kind: raw.kind,
+    kind,
     start: { distance: raw.start.distance, index: raw.start.index },
     end: { distance: raw.end.distance, index: raw.end.index },
     open,
@@ -148,7 +150,7 @@ function parseOpening(value: unknown): Opening | null {
   };
 }
 
-// Reads True Sightlines openings or migrates legacy dynamic-fog doors in memory
+// Reads True Sightlines openings or migrates legacy dynamic-fog doors
 export function readOpenings(metadata: Metadata): Opening[] {
   const rawOpenings = metadata[getPluginId("openings")];
   if (Array.isArray(rawOpenings)) {
@@ -198,9 +200,6 @@ export function applyOpeningAction(
   actorRole: "GM" | "PLAYER"
 ): OpeningActionResult {
   if (actorRole === "PLAYER") {
-    if (!isInteractiveKind(opening.kind)) {
-      return { changed: false, reason: "forbidden", opening };
-    }
     if (opening.secret) {
       return { changed: false, reason: "secret", opening };
     }
@@ -212,16 +211,13 @@ export function applyOpeningAction(
     }
   }
 
-  if (action === "toggle-locked" || action === "toggle-secret") {
-    if (!isInteractiveKind(opening.kind)) {
-      return { changed: false, reason: "invalid", opening };
-    }
-    if (action === "toggle-locked") {
-      return {
-        changed: true,
-        opening: { ...opening, locked: !opening.locked },
-      };
-    }
+  if (action === "toggle-locked") {
+    return {
+      changed: true,
+      opening: { ...opening, locked: !opening.locked },
+    };
+  }
+  if (action === "toggle-secret") {
     return {
       changed: true,
       opening: { ...opening, secret: !opening.secret },
@@ -236,6 +232,9 @@ export function applyOpeningAction(
       };
     }
     if (action === "toggle-passage") {
+      if (!opening.open) {
+        return { changed: false, reason: "closed", opening };
+      }
       return {
         changed: true,
         opening: { ...opening, passable: !opening.passable },
@@ -245,7 +244,11 @@ export function applyOpeningAction(
   }
 
   // Doors synchronize sight and physical passage together
-  if (action === "toggle-open" || action === "toggle-sight" || action === "toggle-passage") {
+  if (
+    action === "toggle-open" ||
+    action === "toggle-sight" ||
+    action === "toggle-passage"
+  ) {
     const nextOpen = !opening.open;
     return {
       changed: true,

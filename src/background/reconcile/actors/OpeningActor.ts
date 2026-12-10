@@ -5,7 +5,11 @@ import { Path as SkPath } from "canvaskit-wasm";
 import { Actor } from "../Actor";
 import { Reconciler } from "../Reconciler";
 import { Drawing, isDrawing } from "../../../types/Drawing";
-import { Opening, readOpenings } from "../../../types/Opening";
+import {
+  isOpeningPassable,
+  Opening,
+  readOpenings,
+} from "../../../types/Opening";
 import { PathHelpers } from "../../util/PathHelpers";
 import { transformPoint } from "../../util/math";
 import { AABB } from "../../util/Geometry";
@@ -114,7 +118,7 @@ export class OpeningActor extends Actor {
           prevById.delete(nextOpening.id);
           const blockingChanged =
             existing.base.open !== nextOpening.open ||
-            existing.base.passable !== nextOpening.passable;
+            isOpeningPassable(existing.base) !== isOpeningPassable(nextOpening);
           existing.base = nextOpening;
           nextComponents.push(existing);
           if (blockingChanged) {

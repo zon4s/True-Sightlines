@@ -20,5 +20,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["tests", "src/types", "src/util", "src/background/util/Geometry.ts"]
+  "include": ["tests", "src/types", "src/util", "src/i18n", "src/background/util/Geometry.ts"]
 }

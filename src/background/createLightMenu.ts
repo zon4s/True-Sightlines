@@ -1,18 +1,20 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import OBR from "@owlbear-rodeo/sdk";
+import { t } from "../i18n/translations";
+import { Language } from "../types/Settings";
 import { getPluginId } from "../util/getPluginId";
 
 import lightOnIcon from "../assets/light-on.svg";
 import lightSettingsIcon from "../assets/light-settings.svg";
 
-export function createLightMenu() {
-  OBR.contextMenu.create({
+export async function createLightMenu(lang: Language): Promise<void> {
+  await OBR.contextMenu.create({
     id: getPluginId("light-menu/add"),
     icons: [
       {
         icon: lightOnIcon,
-        label: "Add Light",
+        label: t(lang, "addLight"),
         filter: {
           every: [
             { key: "type", value: "IMAGE" },
@@ -23,7 +25,7 @@ export function createLightMenu() {
       },
       {
         icon: lightOnIcon,
-        label: "Add Light",
+        label: t(lang, "addLight"),
         filter: {
           every: [
             { key: "type", value: "SHAPE" },
@@ -52,12 +54,12 @@ export function createLightMenu() {
     },
   });
 
-  OBR.contextMenu.create({
+  await OBR.contextMenu.create({
     id: getPluginId("light-menu/settings"),
     icons: [
       {
         icon: lightSettingsIcon,
-        label: "Light Settings",
+        label: t(lang, "lightSettings"),
         filter: {
           every: [
             {

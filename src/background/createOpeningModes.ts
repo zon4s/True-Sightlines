@@ -11,6 +11,7 @@ import OBR, {
   Vector2,
 } from "@owlbear-rodeo/sdk";
 import { CanvasKit, Path as SkPath } from "canvaskit-wasm";
+import { t } from "../i18n/translations";
 import { Drawing, isDrawing } from "../types/Drawing";
 import {
   applyOpeningAction,
@@ -19,6 +20,11 @@ import {
   OpeningKind,
   readOpenings,
 } from "../types/Opening";
+import {
+  GmControlsSettings,
+  Language,
+  matchesMouseBinding,
+} from "../types/Settings";
 import { getMetadata } from "../util/getMetadata";
 import { getPluginId } from "../util/getPluginId";
 import { openOpeningPopover } from "./interaction/PlayerInteractionController";
@@ -27,51 +33,15 @@ import { PathHelpers, PathIntersection } from "./util/PathHelpers";
 
 import doorModeIcon from "../assets/door-mode.svg";
 import windowModeIcon from "../assets/window-mode.svg";
-import interactiveDoorModeIcon from "../assets/interactive-door-mode.svg";
-import interactiveWindowModeIcon from "../assets/interactive-window-mode.svg";
 
 const MIN_INTERSECTION_DISTANCE = 75;
 
 type OpeningIntersection = PathIntersection & { world: Vector2 };
 
-interface ModeSpec {
-  id: string;
-  kind: OpeningKind;
-  label: string;
-  icon: string;
-  shortcut: string;
+export interface OpeningModesOptions {
+  getGmControls: () => GmControlsSettings;
+  getLanguage: () => Language;
 }
-
-const MODE_SPECS: ModeSpec[] = [
-  {
-    id: getPluginId("door-mode"),
-    kind: "door",
-    label: "Door",
-    icon: doorModeIcon,
-    shortcut: "O",
-  },
-  {
-    id: getPluginId("window-mode"),
-    kind: "window",
-    label: "Window",
-    icon: windowModeIcon,
-    shortcut: "W",
-  },
-  {
-    id: getPluginId("interactive-door-mode"),
-    kind: "interactive-door",
-    label: "Interactive Door",
-    icon: interactiveDoorModeIcon,
-    shortcut: "I",
-  },
-  {
-    id: getPluginId("interactive-window-mode"),
-    kind: "interactive-window",
-    label: "Interactive Window",
-    icon: interactiveWindowModeIcon,
-    shortcut: "U",
-  },
-];
 
 let startId: string | null = null;
 let endId: string | null = null;
@@ -80,7 +50,12 @@ let target: { id: string; skPath: SkPath; item: Drawing } | null = null;
 let startHit: OpeningIntersection | null = null;
 let endHit: OpeningIntersection | null = null;
 
-export async function createOpeningModes(CanvasKit: CanvasKit): Promise<void> {
+export async function createOpeningModes(
+  CanvasKit: CanvasKit,
+  options: OpeningModesOptions
+): Promise<void> {
+  const { getGmControls, getLanguage } = options;
+
   function getIntersection(
     pointerPosition: Vector2
   ): OpeningIntersection | null {
@@ -245,7 +220,7 @@ export async function createOpeningModes(CanvasKit: CanvasKit): Promise<void> {
     parent: Item,
     openingId: string
   ): Promise<void> {
-    await OBR.scene.items.updateItems([parent], (items) => {
+    await OBR.scene.items.updateItems([parent.id], (items) => {
       const item = items[0];
       if (!item) {
         return;
@@ -270,7 +245,7 @@ export async function createOpeningModes(CanvasKit: CanvasKit): Promise<void> {
     parent: Item,
     openingId: string
   ): Promise<void> {
-    await OBR.scene.items.updateItems([parent], (items) => {
+    await OBR.scene.items.updateItems([parent.id], (items) => {
       const item = items[0];
       if (!item) {
         return;
@@ -298,7 +273,33 @@ export async function createOpeningModes(CanvasKit: CanvasKit): Promise<void> {
     }
   }
 
-  for (const spec of MODE_SPECS) {
+  const controls = getGmControls();
+  const lang = getLanguage();
+
+  const modes: {
+    id: string;
+    kind: OpeningKind;
+    label: string;
+    icon: string;
+    shortcut?: string;
+  }[] = [
+    {
+      id: getPluginId("door-mode"),
+      kind: "door",
+      label: t(lang, "door"),
+      icon: doorModeIcon,
+      shortcut: controls.doorShortcut || undefined,
+    },
+    {
+      id: getPluginId("window-mode"),
+      kind: "window",
+      label: t(lang, "window"),
+      icon: windowModeIcon,
+      shortcut: controls.windowShortcut || undefined,
+    },
+  ];
+
+  for (const spec of modes) {
     await OBR.tool.createMode({
       id: spec.id,
       icons: [
@@ -311,11 +312,14 @@ export async function createOpeningModes(CanvasKit: CanvasKit): Promise<void> {
           },
         },
       ],
+      shortcut: spec.shortcut,
       async onToolClick(_, event) {
         const openingRef = await getAttachedOpening(event.target);
         if (openingRef) {
           const { parent, openingId } = openingRef;
-          if (event.altKey) {
+          const gm = getGmControls();
+
+          if (matchesMouseBinding(event, gm.deleteOpening)) {
             await deleteOpening(parent, openingId);
             return;
           }
@@ -327,28 +331,27 @@ export async function createOpeningModes(CanvasKit: CanvasKit): Promise<void> {
           }
 
           if (opening.kind === "door") {
-            await toggleOpeningSight(parent, openingId);
-          } else if (opening.kind === "interactive-door") {
-            if (event.shiftKey) {
+            if (matchesMouseBinding(event, gm.doorMenu)) {
               await openOpeningPopover(
                 parent.id,
-                opening.id,
+                opening,
                 event.pointerPosition,
-                "GM"
+                "GM",
+                getLanguage()
               );
-            } else {
+            } else if (matchesMouseBinding(event, gm.doorToggle)) {
               await toggleOpeningSight(parent, openingId);
             }
           } else {
-            // Windows and interactive windows open the dual-toggle popover on LMB
-            if (event.shiftKey) {
+            if (matchesMouseBinding(event, gm.windowSightToggle)) {
               await toggleOpeningSight(parent, openingId);
-            } else {
+            } else if (matchesMouseBinding(event, gm.windowMenu)) {
               await openOpeningPopover(
                 parent.id,
-                opening.id,
+                opening,
                 event.pointerPosition,
-                "GM"
+                "GM",
+                getLanguage()
               );
             }
           }
@@ -361,6 +364,9 @@ export async function createOpeningModes(CanvasKit: CanvasKit): Promise<void> {
         }
       },
       async onToolDoubleClick(_, event) {
+        if (!getGmControls().doubleClickDelete) {
+          return;
+        }
         const openingRef = await getAttachedOpening(event.target);
         if (openingRef) {
           await deleteOpening(openingRef.parent, openingRef.openingId);
@@ -466,7 +472,6 @@ export async function createOpeningModes(CanvasKit: CanvasKit): Promise<void> {
           filter: {},
         },
       ],
-      shortcut: spec.shortcut,
     });
   }
 }

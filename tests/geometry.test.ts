@@ -7,6 +7,7 @@ import {
   hasLineOfSight,
   isOpeningVisibleToLights,
   isPointInLightCone,
+  isWithinInteractionDistance,
   LightSource,
   polylinesToSegments,
   segmentsIntersect,
@@ -58,7 +59,6 @@ describe("Geometry utilities", () => {
     expect(isPointInLightCone(omni, { x: 150, y: 0 })).toBe(true);
     expect(isPointInLightCone(omni, { x: 250, y: 0 })).toBe(false);
 
-    // 0 degrees points straight up (0, -1)
     const coneUp: LightSource = {
       ...omni,
       outerAngle: 60,
@@ -68,7 +68,6 @@ describe("Geometry utilities", () => {
     expect(isPointInLightCone(coneUp, { x: 0, y: 100 })).toBe(false);
     expect(isPointInLightCone(coneUp, { x: 100, y: 0 })).toBe(false);
 
-    // 90 degrees points right (+1, 0)
     const coneRight: LightSource = {
       ...omni,
       outerAngle: 60,
@@ -95,7 +94,6 @@ describe("Geometry utilities", () => {
       lightType: "PRIMARY",
     };
 
-    // Visible from lit side
     expect(
       isOpeningVisibleToLights(
         { x: 0, y: 0 },
@@ -106,7 +104,6 @@ describe("Geometry utilities", () => {
       )
     ).toBe(true);
 
-    // Occluded by an inner wall between player and door
     const occludedWalls = polylinesToSegments([
       [
         { x: -200, y: 0 },
@@ -160,11 +157,23 @@ describe("Geometry utilities", () => {
       lightType: "SECONDARY",
     };
 
-    expect(hasLineOfSight(primary.position, hiddenCampfire.position, wallSegments)).toBe(false);
+    expect(
+      hasLineOfSight(primary.position, hiddenCampfire.position, wallSegments)
+    ).toBe(false);
     const active = getVisibleLights(
       [primary, hiddenCampfire, visibleCampfire],
       wallSegments
     );
     expect(active.map((l) => l.id)).toEqual(["p1", "s2"]);
+  });
+
+  it("checks interaction distance from token centers to opening center", () => {
+    const tokens = [
+      { x: 0, y: 0 },
+      { x: 140, y: 0 },
+    ];
+    expect(isWithinInteractionDistance(tokens, { x: 200, y: 0 }, 75)).toBe(true);
+    expect(isWithinInteractionDistance(tokens, { x: 250, y: 0 }, 75)).toBe(false);
+    expect(isWithinInteractionDistance([], { x: 0, y: 0 }, 75)).toBe(false);
   });
 });

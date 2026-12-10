@@ -14,7 +14,12 @@ import lineModeIcon from "../assets/line-mode.svg";
 
 let interaction: InteractionManager<Line> | null = null;
 
-export async function createLineMode(): Promise<void> {
+export interface LineModeOptions {
+  label: string;
+  shortcut?: string;
+}
+
+export async function createLineMode(options: LineModeOptions): Promise<void> {
   async function createLine(start: Vector2) {
     const color = await OBR.scene.fog.getColor();
     const strokeWidth = await OBR.scene.fog.getStrokeWidth();
@@ -36,13 +41,14 @@ export async function createLineMode(): Promise<void> {
     icons: [
       {
         icon: lineModeIcon,
-        label: "Line",
+        label: options.label,
         filter: {
           activeTools: ["rodeo.owlbear.tool/fog"],
           roles: ["GM"],
         },
       },
     ],
+    shortcut: options.shortcut ? options.shortcut : undefined,
     async onToolDragStart(_, event) {
       const position = await getDragPosition(event);
       const line = await createLine(position);

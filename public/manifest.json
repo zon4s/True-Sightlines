@@ -1,9 +1,16 @@
 {
   "name": "True Sightlines",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "manifest_version": 1,
   "author": "True Sightlines Contributors",
   "icon": "/icon.svg",
-  "description": "Fast dynamic fog with doors, windows, player-interactive portals, and movement blocking",
-  "background_url": "/background.html"
+  "description": "Fast dynamic fog with doors, windows, interaction distance limits, and movement blocking",
+  "background_url": "/background.html",
+  "action": {
+    "title": "True Sightlines",
+    "icon": "/icon.svg",
+    "popover": "/settings.html",
+    "height": 420,
+    "width": 320
+  }
 }

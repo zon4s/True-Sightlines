@@ -1,17 +1,20 @@
 # True Sightlines
 
-A fast, streamlined dynamic fog and sightline extension for [Owlbear Rodeo](https://www.owlbear.rodeo/), built on the official `dynamic-fog` architecture with windows, player-interactive portals, and physical token movement blocking.
+A fast, streamlined dynamic fog and sightline extension for [Owlbear Rodeo](https://www.owlbear.rodeo/), built on the official `dynamic-fog` architecture with interactive doors and windows, configurable interaction distance, EN/RU localization, customizable hotkeys, and physical token movement blocking.
 
 ## Features
 
-- **4 Fog Toolbar Modes**:
-  - **Door (`O`)**: Classic dynamic-fog door toggling both vision and passage.
-  - **Window (`W`)**: Independent **Sight** (vision/fog) and **Passage** (physical movement) toggles.
-  - **Interactive Door (`I`)**: Visible to players within active line of sight; LMB toggles open/closed, locked doors play a latch sound, and secret doors stay hidden until revealed by the GM.
-  - **Interactive Window (`U`)**: Visible to players within active line of sight; LMB opens a dual-toggle popover for **Sight** and **Passage**, with GM lock and secret controls.
-- **Physical Movement Blocking**: Prevents player tokens from passing through walls, closed doors, and non-passable windows while letting GMs move freely.
+- **Unified Fog Toolbar Modes**:
+  - **Line**: Grid-snapped straight fog wall lines.
+  - **Door (`O`)**: Player-interactive door in line of sight with GM `Locked` and `Secret` controls.
+  - **Window (`W`)**: Independent **Sight** (vision/fog) and **Passage** (physical movement) toggles (`Passage` locks automatically when `Sight` is closed while preserving its previous setting), plus GM `Locked` and `Secret` controls.
+- **Settings Panel (Action Popover)**:
+  - **Language Switching (`EN` / `RU`)**: Room-wide default set by the GM, with optional per-user local override.
+  - **Interaction Distance**: Optional limit in feet (`min: 1`, no upper cap) measured from player token centers to the portal center, with toast notifications when out of range.
+  - **Customizable Controls & Hotkeys**: Configurable GM mouse bindings and tool shortcuts, plus Player single/double-click mode and **Quick Interact** hotkey (`E` by default).
+- **Physical Movement Blocking**: Prevents player tokens from crossing walls, closed doors, and blocked windows while letting GMs move freely.
 - **Dynamic Lighting**: Full support for Primary/Secondary lights, cones, soft/hard falloff, and grid-unit range settings.
-- **Performance Focused**: Geometry signature caching, AABB dirty-wall filtering, and deterministic CanvasKit WASM cleanup.
+- **Performance Focused**: Geometry signature caching, AABB dirty-wall filtering, cached local billboards, zero-MUI opening popover, and deterministic CanvasKit WASM cleanup.
 
 ## Documentation
 

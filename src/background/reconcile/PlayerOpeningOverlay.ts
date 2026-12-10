@@ -6,7 +6,7 @@ import OBR, {
   Item,
   Vector2,
 } from "@owlbear-rodeo/sdk";
-import { isInteractiveKind, Opening } from "../../types/Opening";
+import { Opening } from "../../types/Opening";
 import { LightConfig } from "../../types/LightConfig";
 import { getPluginId } from "../../util/getPluginId";
 import { getMetadata } from "../../util/getMetadata";
@@ -27,6 +27,14 @@ export interface PlayerOpeningHandle {
   opening: Opening;
   worldCenter: Vector2;
   imageUrl: string;
+  visible: boolean;
+}
+
+interface BillboardPatch {
+  id: string;
+  position: Vector2;
+  imageUrl: string;
+  visible: boolean;
 }
 
 export class PlayerOpeningOverlay {
@@ -72,24 +80,24 @@ export class PlayerOpeningOverlay {
     const toDelete = [...this.handlesByBillboardId.keys()];
     this.handlesByOpeningKey.clear();
     this.handlesByBillboardId.clear();
-    if (toDelete.length > 0) {
-      void OBR.scene.isReady().then((ready) => {
-        if (ready) {
-          return OBR.scene.local.deleteItems(toDelete);
-        }
-      });
+    if (toDelete.length > 0 && this.reconciler.isReady()) {
+      void OBR.scene.local.deleteItems(toDelete);
     }
   }
 
   getHandleByBillboardId(billboardId: string): PlayerOpeningHandle | null {
-    return this.handlesByBillboardId.get(billboardId) ?? null;
+    const handle = this.handlesByBillboardId.get(billboardId);
+    return handle && handle.visible ? handle : null;
   }
 
-  getHandleByOpening(
-    wallId: string,
-    openingId: string
-  ): PlayerOpeningHandle | null {
-    return this.handlesByOpeningKey.get(`${wallId}:${openingId}`) ?? null;
+  getVisibleHandles(): PlayerOpeningHandle[] {
+    const result: PlayerOpeningHandle[] = [];
+    for (const handle of this.handlesByOpeningKey.values()) {
+      if (handle.visible) {
+        result.push(handle);
+      }
+    }
+    return result;
   }
 
   private extractLights(items: Item[]): LightSource[] {
@@ -130,11 +138,7 @@ export class PlayerOpeningOverlay {
   }
 
   private async sync(items: Item[]): Promise<void> {
-    if (!this.active) {
-      return;
-    }
-    const ready = await OBR.scene.isReady();
-    if (!ready || !this.active) {
+    if (!this.active || !this.reconciler.isReady()) {
       return;
     }
 
@@ -144,25 +148,18 @@ export class PlayerOpeningOverlay {
       opaqueSegments
     );
 
-    const nextVisibleKeys = new Set<string>();
+    const activeNonSecretKeys = new Set<string>();
     const toAdd: Billboard[] = [];
-    const toUpdate: {
-      id: string;
-      position: Vector2;
-      imageUrl: string;
-      opening: Opening;
-    }[] = [];
+    const toUpdate: BillboardPatch[] = [];
 
     for (const comp of this.openingReactor.getOpenings()) {
       const opening = comp.base;
-      if (
-        !isInteractiveKind(opening.kind) ||
-        opening.secret ||
-        !comp.worldCenter ||
-        !comp.worldNormal
-      ) {
+      if (opening.secret || !comp.worldCenter || !comp.worldNormal) {
         continue;
       }
+
+      const key = `${comp.wallId}:${opening.id}`;
+      activeNonSecretKeys.add(key);
 
       const visible = isOpeningVisibleToLights(
         comp.worldCenter,
@@ -171,23 +168,22 @@ export class PlayerOpeningOverlay {
         activeLights,
         opaqueSegments
       );
-      if (!visible) {
-        continue;
-      }
-
-      const key = `${comp.wallId}:${opening.id}`;
-      nextVisibleKeys.add(key);
 
       const image = getOpeningBillboardImage(opening, "PLAYER");
       const existing = this.handlesByOpeningKey.get(key);
 
       if (!existing) {
+        // Defer creating a local billboard until first spotted to avoid loading unused hidden icons
+        if (!visible) {
+          continue;
+        }
         const billboard = buildBillboard(image, {
           dpi: 300,
           offset: { x: 40, y: 40 },
         })
           .position(comp.worldCenter)
           .maxViewScale(2)
+          .visible(true)
           .locked(false)
           .disableHit(false)
           .disableAutoZIndex(true)
@@ -205,6 +201,7 @@ export class PlayerOpeningOverlay {
           opening,
           worldCenter: comp.worldCenter,
           imageUrl: image.url,
+          visible: true,
         };
         this.handlesByOpeningKey.set(key, handle);
         this.handlesByBillboardId.set(billboard.id, handle);
@@ -214,23 +211,28 @@ export class PlayerOpeningOverlay {
           existing.worldCenter.x !== comp.worldCenter.x ||
           existing.worldCenter.y !== comp.worldCenter.y;
         const iconChanged = existing.imageUrl !== image.url;
+        const visChanged = existing.visible !== visible;
+
         existing.opening = opening;
         existing.worldCenter = comp.worldCenter;
         existing.imageUrl = image.url;
-        if (moved || iconChanged) {
+        existing.visible = visible;
+
+        if (moved || iconChanged || visChanged) {
           toUpdate.push({
             id: existing.billboardId,
             position: comp.worldCenter,
             imageUrl: image.url,
-            opening,
+            visible,
           });
         }
       }
     }
 
+    // Delete billboards for removed or newly hidden secret openings immediately
     const toDelete: string[] = [];
     for (const [key, handle] of this.handlesByOpeningKey.entries()) {
-      if (!nextVisibleKeys.has(key)) {
+      if (!activeNonSecretKeys.has(key)) {
         toDelete.push(handle.billboardId);
         this.handlesByOpeningKey.delete(key);
         this.handlesByBillboardId.delete(handle.billboardId);
@@ -251,8 +253,18 @@ export class PlayerOpeningOverlay {
           if (!patch) {
             continue;
           }
-          item.position = patch.position;
-          if (isBillboard(item)) {
+          if (
+            item.position.x !== patch.position.x ||
+            item.position.y !== patch.position.y
+          ) {
+            item.position = patch.position;
+          }
+          if (item.visible !== patch.visible) {
+            item.visible = patch.visible;
+            item.disableHit = !patch.visible;
+            item.locked = !patch.visible;
+          }
+          if (isBillboard(item) && item.image.url !== patch.imageUrl) {
             item.image.url = patch.imageUrl;
           }
         }

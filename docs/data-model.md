@@ -2,14 +2,10 @@
 
 ## 1. Opening Metadata (`com.true-sightlines.extension/openings`)
 
-Openings are stored as an array on the parent `FOG` drawing item's `metadata` under `com.true-sightlines.extension/openings`.
+Openings are stored on the parent `FOG` drawing item's `metadata` under `com.true-sightlines.extension/openings`.
 
 ```ts
-export type OpeningKind =
-  | "door"
-  | "window"
-  | "interactive-door"
-  | "interactive-window";
+export type OpeningKind = "door" | "window";
 
 export interface ContourMarker {
   distance: number;
@@ -28,18 +24,30 @@ export interface Opening {
 }
 ```
 
-### Default States by Kind
-| Kind | `open` (Sight) | `passable` (Movement) | `locked` | `secret` |
-| --- | --- | --- | --- | --- |
-| `door` | `false` | `false` | `false` | `false` |
-| `window` | `true` | `false` | `false` | `false` |
-| `interactive-door` | `false` | `false` | `false` | `false` |
-| `interactive-window` | `true` | `false` | `false` | `false` |
+### Effective Passability & Window Rules
+- **Door**: `passable` stays synchronized with `open`.
+- **Window**: `isOpeningPassable(opening)` evaluates `opening.open && opening.passable`. When `open === false`, toggling `passable` is disabled, preserving the stored `passable` value until the window is opened again.
 
-### Legacy `dynamic-fog` Compatibility
-If `com.true-sightlines.extension/openings` is absent on a `FOG` drawing, `readOpenings()` automatically reads `rodeo.owlbear.dynamic-fog/doors` and maps each entry to an `Opening` with `kind: "door"` and `passable: open`.
+### Migrations
+`readOpenings()` automatically migrates legacy `"interactive-door"` / `"interactive-window"` values to `"door"` / `"window"` and imports `rodeo.owlbear.dynamic-fog/doors` when `com.true-sightlines.extension/openings` is absent.
 
-## 2. Light Configuration (`com.true-sightlines.extension/light`)
+## 2. Room Settings (`OBR.room` metadata: `com.true-sightlines.extension/room-settings`)
+
+```ts
+export interface RoomSettings {
+  interactionDistanceEnabled: boolean; // default: false
+  interactionDistanceFt: number;       // default: 5, min: 1 (no upper limit)
+  defaultLanguage: "en" | "ru";        // default: "en"
+}
+```
+
+## 3. Local Controls (`localStorage`)
+
+- `com.true-sightlines.extension/gm-controls`: mouse bindings (`click`, `shift-click`, `ctrl-click`, `alt-click`), `doubleClickDelete`, and tool shortcuts (`doorShortcut`, `windowShortcut`, `lineShortcut`).
+- `com.true-sightlines.extension/player-controls`: `clickMode` (`"single" | "double"`) and `quickInteractShortcut` (default `"E"`).
+- `com.true-sightlines.extension/user-language`: `"room" | "en" | "ru"`.
+
+## 4. Light Configuration (`com.true-sightlines.extension/light`)
 
 ```ts
 export interface LightConfig {
@@ -53,12 +61,7 @@ export interface LightConfig {
 }
 ```
 
-## 3. Broadcast Channel (`com.true-sightlines.extension/opening-action`)
+## 5. Broadcast Channels
 
-```ts
-export interface OpeningActionMessage {
-  wallId: string;
-  openingId: string;
-  action: "toggle-open" | "toggle-sight" | "toggle-passage";
-}
-```
+- `com.true-sightlines.extension/opening-action`: `{ wallId, openingId, action }` (`"toggle-open" | "toggle-sight" | "toggle-passage"`).
+- `com.true-sightlines.extension/settings-changed`: local notification channel from Settings UI to background worker.

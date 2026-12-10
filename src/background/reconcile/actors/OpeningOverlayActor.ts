@@ -29,6 +29,11 @@ export interface OpeningOverlayComponent {
   base: Opening;
   billboard: string;
   path: string;
+  lastImageUrl: string;
+  lastStrokeColor: string;
+  lastStrokeWidth: number;
+  lastCenter: Vector2;
+  lastCommandsKey: string;
 }
 
 export class OpeningOverlayActor extends Actor {
@@ -44,6 +49,11 @@ export class OpeningOverlayActor extends Actor {
           base: item.base,
           billboard: item.billboard.id,
           path: item.path.id,
+          lastImageUrl: item.billboard.image.url,
+          lastStrokeColor: item.path.style.strokeColor,
+          lastStrokeWidth: parent.style.strokeWidth,
+          lastCenter: item.billboard.position,
+          lastCommandsKey: JSON.stringify(item.path.commands),
         }))
       );
       this.reconciler.patcher.addItems(
@@ -64,6 +74,7 @@ export class OpeningOverlayActor extends Actor {
     }
     const prev = this.openings;
     const next = readOpenings(parent.metadata);
+    const existingCount = Math.min(prev.length, next.length);
 
     if (prev.length < next.length) {
       for (let i = prev.length; i < next.length; i++) {
@@ -75,6 +86,11 @@ export class OpeningOverlayActor extends Actor {
             base: opening,
             billboard: items.billboard.id,
             path: items.path.id,
+            lastImageUrl: items.billboard.image.url,
+            lastStrokeColor: items.path.style.strokeColor,
+            lastStrokeWidth: parent.style.strokeWidth,
+            lastCenter: items.billboard.position,
+            lastCommandsKey: JSON.stringify(items.path.commands),
           });
           this.reconciler.patcher.addItems(items.billboard, items.path);
         }
@@ -87,41 +103,74 @@ export class OpeningOverlayActor extends Actor {
       );
     }
 
-    for (let i = 0; i < prev.length; i++) {
+    for (let i = 0; i < existingCount; i++) {
       const entry = prev[i];
       const nextOpening = next[i];
+      const prevId = entry.id;
       entry.id = nextOpening.id;
       entry.base = nextOpening;
-      const values = this.getOpeningCenterAndCommands(parent, nextOpening);
-      if (values) {
-        const [center, commands] = values;
-        const image = getOpeningBillboardImage(nextOpening, "GM");
-        const strokeColor = getOpeningStrokeColor(nextOpening);
-        const metadata = this.buildMetadata(parent.id, nextOpening);
 
-        this.reconciler.patcher.updateItems(
-          [
-            entry.billboard,
-            (item) => {
+      const values = this.getOpeningCenterAndCommands(parent, nextOpening);
+      if (!values) {
+        continue;
+      }
+
+      const [center, commands] = values;
+      const image = getOpeningBillboardImage(nextOpening, "GM");
+      const strokeColor = getOpeningStrokeColor(nextOpening);
+      const commandsKey = JSON.stringify(commands);
+      const idChanged = prevId !== nextOpening.id;
+      const centerChanged =
+        entry.lastCenter.x !== center.x || entry.lastCenter.y !== center.y;
+      const imageChanged = entry.lastImageUrl !== image.url;
+      const pathChanged =
+        idChanged ||
+        entry.lastCommandsKey !== commandsKey ||
+        entry.lastStrokeColor !== strokeColor ||
+        entry.lastStrokeWidth !== parent.style.strokeWidth;
+
+      if (!idChanged && !centerChanged && !imageChanged && !pathChanged) {
+        continue;
+      }
+
+      const metadata = this.buildMetadata(parent.id, nextOpening);
+      entry.lastCenter = center;
+      entry.lastImageUrl = image.url;
+      entry.lastStrokeColor = strokeColor;
+      entry.lastStrokeWidth = parent.style.strokeWidth;
+      entry.lastCommandsKey = commandsKey;
+
+      if (idChanged || centerChanged || imageChanged) {
+        this.reconciler.patcher.updateItems([
+          entry.billboard,
+          (item) => {
+            if (centerChanged) {
               item.position = center;
+            }
+            if (idChanged) {
               item.metadata = metadata;
-              if (isBillboard(item)) {
-                item.image.url = image.url;
-              }
-            },
-          ],
-          [
-            entry.path,
-            (item) => {
+            }
+            if (isBillboard(item) && item.image.url !== image.url) {
+              item.image.url = image.url;
+            }
+          },
+        ]);
+      }
+
+      if (pathChanged) {
+        this.reconciler.patcher.updateItems([
+          entry.path,
+          (item) => {
+            if (idChanged) {
               item.metadata = metadata;
-              if (isPath(item)) {
-                item.commands = commands;
-                item.style.strokeColor = strokeColor;
-                item.style.strokeWidth = parent.style.strokeWidth;
-              }
-            },
-          ]
-        );
+            }
+            if (isPath(item)) {
+              item.commands = commands;
+              item.style.strokeColor = strokeColor;
+              item.style.strokeWidth = parent.style.strokeWidth;
+            }
+          },
+        ]);
       }
     }
   }

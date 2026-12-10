@@ -12,40 +12,21 @@ export async function sendOpeningAction(
   message: OpeningActionMessage
 ): Promise<void> {
   await OBR.broadcast.sendMessage(OPENING_ACTION_CHANNEL, message, {
-    destination: "ALL",
+    destination: "REMOTE",
   });
 }
 
-// Relays player-triggered interactive opening toggles through the GM client
-export function initBroadcastController(): () => void {
-  return OBR.broadcast.onMessage(OPENING_ACTION_CHANNEL, async (event) => {
-    const role = await OBR.player.getRole();
-    if (role !== "GM") {
-      return;
-    }
-    if (!isOpeningActionMessage(event.data)) {
+// Relays player-triggered opening toggles through the GM client in a single IPC call
+export function initBroadcastController(
+  getRole: () => "GM" | "PLAYER"
+): () => void {
+  return OBR.broadcast.onMessage(OPENING_ACTION_CHANNEL, (event) => {
+    if (getRole() !== "GM" || !isOpeningActionMessage(event.data)) {
       return;
     }
 
     const { wallId, openingId, action } = event.data;
-    const items = await OBR.scene.items.getItems([wallId]);
-    const wall = items[0];
-    if (!wall) {
-      return;
-    }
-
-    const openings = readOpenings(wall.metadata);
-    const index = openings.findIndex((o) => o.id === openingId);
-    if (index < 0) {
-      return;
-    }
-
-    const result = applyOpeningAction(openings[index], action, "PLAYER");
-    if (!result.changed) {
-      return;
-    }
-
-    await OBR.scene.items.updateItems([wall], (drafts) => {
+    void OBR.scene.items.updateItems([wallId], (drafts) => {
       const target = drafts[0];
       if (!target) {
         return;

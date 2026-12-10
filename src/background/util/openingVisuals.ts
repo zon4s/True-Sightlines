@@ -9,7 +9,6 @@ import doorSecretBillboard from "../../assets/door-secret-billboard.svg";
 import windowClosedBlockedBillboard from "../../assets/window-closed-blocked-billboard.svg";
 import windowOpenBlockedBillboard from "../../assets/window-open-blocked-billboard.svg";
 import windowOpenPassableBillboard from "../../assets/window-open-passable-billboard.svg";
-import windowClosedPassableBillboard from "../../assets/window-closed-passable-billboard.svg";
 import windowLockedBillboard from "../../assets/window-locked-billboard.svg";
 import windowSecretBillboard from "../../assets/window-secret-billboard.svg";
 
@@ -30,7 +29,6 @@ export const OPENING_IMAGES = {
   windowClosedBlocked: makeBillboardImage(windowClosedBlockedBillboard),
   windowOpenBlocked: makeBillboardImage(windowOpenBlockedBillboard),
   windowOpenPassable: makeBillboardImage(windowOpenPassableBillboard),
-  windowClosedPassable: makeBillboardImage(windowClosedPassableBillboard),
   windowLocked: makeBillboardImage(windowLockedBillboard),
   windowSecret: makeBillboardImage(windowSecretBillboard),
 };
@@ -38,7 +36,6 @@ export const OPENING_IMAGES = {
 const COLOR_OPEN_PASSABLE = "#85ff66";
 const COLOR_CLOSED_BLOCKED = "#ff4d4d";
 const COLOR_WINDOW_SIGHT_ONLY = "#38bdf8";
-const COLOR_WINDOW_PASS_ONLY = "#fbbf24";
 const COLOR_SECRET = "#c084fc";
 
 export function getOpeningBillboardImage(
@@ -59,16 +56,12 @@ export function getOpeningBillboardImage(
     return opening.open ? OPENING_IMAGES.doorOpen : OPENING_IMAGES.doorClosed;
   }
 
-  if (opening.open && opening.passable) {
-    return OPENING_IMAGES.windowOpenPassable;
+  if (!opening.open) {
+    return OPENING_IMAGES.windowClosedBlocked;
   }
-  if (opening.open && !opening.passable) {
-    return OPENING_IMAGES.windowOpenBlocked;
-  }
-  if (!opening.open && opening.passable) {
-    return OPENING_IMAGES.windowClosedPassable;
-  }
-  return OPENING_IMAGES.windowClosedBlocked;
+  return opening.passable
+    ? OPENING_IMAGES.windowOpenPassable
+    : OPENING_IMAGES.windowOpenBlocked;
 }
 
 export function getOpeningStrokeColor(opening: Opening): string {
@@ -78,14 +71,8 @@ export function getOpeningStrokeColor(opening: Opening): string {
   if (!isWindowKind(opening.kind)) {
     return opening.open ? COLOR_OPEN_PASSABLE : COLOR_CLOSED_BLOCKED;
   }
-  if (opening.open && opening.passable) {
-    return COLOR_OPEN_PASSABLE;
+  if (!opening.open) {
+    return COLOR_CLOSED_BLOCKED;
   }
-  if (opening.open && !opening.passable) {
-    return COLOR_WINDOW_SIGHT_ONLY;
-  }
-  if (!opening.open && opening.passable) {
-    return COLOR_WINDOW_PASS_ONLY;
-  }
-  return COLOR_CLOSED_BLOCKED;
+  return opening.passable ? COLOR_OPEN_PASSABLE : COLOR_WINDOW_SIGHT_ONLY;
 }

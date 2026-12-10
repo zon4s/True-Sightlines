@@ -1,8 +1,18 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import OBR from "@owlbear-rodeo/sdk";
-import CanvasKitInit from "canvaskit-wasm/bin/full/canvaskit";
+import CanvasKitInit, { CanvasKit } from "canvaskit-wasm/bin/full/canvaskit";
 import wasm from "canvaskit-wasm/bin/full/canvaskit.wasm?url";
+import { t } from "../i18n/translations";
+import {
+  DEFAULT_ROOM_SETTINGS,
+  loadGmControls,
+  loadPlayerControls,
+  loadUserLanguagePref,
+  readRoomSettings,
+  resolveEffectiveLanguage,
+  SETTINGS_CHANGED_CHANNEL,
+} from "../types/Settings";
 import { createLightMenu } from "./createLightMenu";
 import { createLineMode } from "./createLineMode";
 import { createOpeningModes } from "./createOpeningModes";
@@ -31,6 +41,12 @@ let playerInteraction: PlayerInteractionController | null = null;
 let movementController: MovementController | null = null;
 const cleanups: VoidFunction[] = [];
 
+let roomSettings = { ...DEFAULT_ROOM_SETTINGS };
+let gmControls = loadGmControls();
+let playerControls = loadPlayerControls();
+let userLangPref = loadUserLanguagePref();
+let effectiveLanguage = resolveEffectiveLanguage(roomSettings, userLangPref);
+
 function applyRoleControllers(role: "GM" | "PLAYER"): void {
   if (role === "PLAYER") {
     playerOverlay?.start();
@@ -43,28 +59,52 @@ function applyRoleControllers(role: "GM" | "PLAYER"): void {
   }
 }
 
+async function registerToolsAndMenus(ck: CanvasKit): Promise<void> {
+  await createLightMenu(effectiveLanguage);
+  await createLineMode({
+    label: t(effectiveLanguage, "line"),
+    shortcut: gmControls.lineShortcut,
+  });
+  await createOpeningModes(ck, {
+    getGmControls: () => gmControls,
+    getLanguage: () => effectiveLanguage,
+  });
+  await playerInteraction?.syncQuickInteractAction();
+}
+
 async function init(): Promise<void> {
-  const CanvasKit = await CanvasKitInit({ locateFile: () => wasm });
+  const CanvasKitInstance = await CanvasKitInit({ locateFile: () => wasm });
   await waitUntilOBRReady();
 
-  createLightMenu();
-  await createLineMode();
-  await createOpeningModes(CanvasKit);
+  const [initialRoomMeta, initialRole] = await Promise.all([
+    OBR.room.getMetadata(),
+    OBR.player.getRole(),
+  ]);
+  roomSettings = readRoomSettings(initialRoomMeta);
+  effectiveLanguage = resolveEffectiveLanguage(roomSettings, userLangPref);
+  let currentRole: "GM" | "PLAYER" = initialRole;
 
-  reconciler = new Reconciler(CanvasKit);
+  reconciler = new Reconciler(CanvasKitInstance);
   reconciler.register(new LightReactor(reconciler));
   reconciler.register(new SelfLightReactor(reconciler));
   reconciler.register(new OpeningReactor(reconciler));
   reconciler.register(new WallReactor(reconciler));
 
-  cleanups.push(initOverlay(reconciler));
-  cleanups.push(initBroadcastController());
-
   playerOverlay = new PlayerOpeningOverlay(reconciler);
-  playerInteraction = new PlayerInteractionController(playerOverlay);
+  playerInteraction = new PlayerInteractionController({
+    reconciler,
+    overlay: playerOverlay,
+    getRoomSettings: () => roomSettings,
+    getPlayerControls: () => playerControls,
+    getLanguage: () => effectiveLanguage,
+  });
   movementController = new MovementController(reconciler);
 
-  let currentRole = await OBR.player.getRole();
+  await registerToolsAndMenus(CanvasKitInstance);
+
+  cleanups.push(initOverlay(reconciler));
+  cleanups.push(initBroadcastController(() => currentRole));
+
   applyRoleControllers(currentRole);
 
   cleanups.push(
@@ -73,6 +113,27 @@ async function init(): Promise<void> {
         currentRole = player.role;
         applyRoleControllers(currentRole);
       }
+    })
+  );
+
+  cleanups.push(
+    OBR.room.onMetadataChange((metadata) => {
+      const prevLang = effectiveLanguage;
+      roomSettings = readRoomSettings(metadata);
+      effectiveLanguage = resolveEffectiveLanguage(roomSettings, userLangPref);
+      if (effectiveLanguage !== prevLang) {
+        void registerToolsAndMenus(CanvasKitInstance);
+      }
+    })
+  );
+
+  cleanups.push(
+    OBR.broadcast.onMessage(SETTINGS_CHANGED_CHANNEL, () => {
+      gmControls = loadGmControls();
+      playerControls = loadPlayerControls();
+      userLangPref = loadUserLanguagePref();
+      effectiveLanguage = resolveEffectiveLanguage(roomSettings, userLangPref);
+      void registerToolsAndMenus(CanvasKitInstance);
     })
   );
 }

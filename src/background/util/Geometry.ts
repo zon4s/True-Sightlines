@@ -263,3 +263,22 @@ export function isOpeningVisibleToLights(
 
   return false;
 }
+
+export function isWithinInteractionDistance(
+  tokenPositions: Vector2[],
+  targetCenter: Vector2,
+  maxDistancePx: number
+): boolean {
+  if (maxDistancePx <= 0 || tokenPositions.length === 0) {
+    return false;
+  }
+  const maxDistSq = maxDistancePx * maxDistancePx;
+  for (const pos of tokenPositions) {
+    const dx = pos.x - targetCenter.x;
+    const dy = pos.y - targetCenter.y;
+    if (dx * dx + dy * dy <= maxDistSq) {
+      return true;
+    }
+  }
+  return false;
+}

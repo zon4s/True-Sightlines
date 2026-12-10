@@ -20,23 +20,44 @@ describe("Metadata & migration", () => {
     expect(getMetadata(metadata, "missing", "default")).toBe("default");
   });
 
-  it("parses True Sightlines openings and drops malformed entries", () => {
+  it("parses unified openings, migrates legacy interactive kinds, and drops malformed entries", () => {
     const valid = createOpening(
-      "interactive-window",
+      "window",
       { distance: 5, index: 0 },
       { distance: 40, index: 0 },
       "op-valid"
     );
+    const legacyInteractiveDoor = {
+      id: "op-id",
+      kind: "interactive-door",
+      start: { distance: 10, index: 0 },
+      end: { distance: 30, index: 0 },
+      open: true,
+    };
+    const legacyInteractiveWindow = {
+      id: "op-iw",
+      kind: "interactive-window",
+      start: { distance: 50, index: 0 },
+      end: { distance: 80, index: 0 },
+      open: true,
+      passable: true,
+    };
     const metadata = {
       [getPluginId("openings")]: [
         valid,
+        legacyInteractiveDoor,
+        legacyInteractiveWindow,
         { id: "", kind: "door" },
         "invalid-entry",
       ],
     };
     const openings = readOpenings(metadata);
-    expect(openings).toHaveLength(1);
+    expect(openings).toHaveLength(3);
     expect(openings[0]).toEqual(valid);
+    expect(openings[1].kind).toBe("door");
+    expect(openings[1].passable).toBe(true);
+    expect(openings[2].kind).toBe("window");
+    expect(openings[2].passable).toBe(true);
   });
 
   it("migrates legacy dynamic-fog doors when True Sightlines key is absent", () => {
