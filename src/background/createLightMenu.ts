@@ -73,7 +73,7 @@ export async function createLightMenu(lang: Language): Promise<void> {
       },
     ],
     embed: {
-      url: "/menu.html",
+      url: `${import.meta.env.BASE_URL}menu.html`,
       height: 194,
     },
   });

@@ -48,7 +48,7 @@ export async function openOpeningPopover(
 
   await OBR.popover.open({
     id: OPENING_POPOVER_ID,
-    url: `/opening-menu.html?${params.toString()}`,
+    url: `${import.meta.env.BASE_URL}opening-menu.html?${params.toString()}`,
     width: 236,
     height,
     anchorPosition: {
@@ -142,7 +142,7 @@ export class PlayerInteractionController {
       id: QUICK_INTERACT_ACTION_ID,
       icons: [
         {
-          icon: "/icon.svg",
+          icon: `${import.meta.env.BASE_URL}icon.svg`,
           label: t(lang, "quickInteract"),
           filter: {
             activeTools: ["rodeo.owlbear.tool/move"],
