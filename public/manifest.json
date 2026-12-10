@@ -1,0 +1,9 @@
+{
+  "name": "True Sightlines",
+  "version": "1.0.0",
+  "manifest_version": 1,
+  "author": "True Sightlines Contributors",
+  "icon": "/icon.svg",
+  "description": "Fast dynamic fog with doors, windows, player-interactive portals, and movement blocking",
+  "background_url": "/background.html"
+}
