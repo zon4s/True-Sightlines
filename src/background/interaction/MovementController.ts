@@ -1,8 +1,15 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import OBR, { Item, Vector2 } from "@owlbear-rodeo/sdk";
+import { isOpeningPassable } from "../../types/Opening";
 import { Reconciler } from "../reconcile/Reconciler";
+import { OpeningReactor } from "../reconcile/reactors/OpeningReactor";
 import { WallReactor } from "../reconcile/reactors/WallReactor";
-import { isMovementBlocked } from "../util/Geometry";
+import {
+  extractWallCornerWaypoints,
+  hasReachableBypassPath,
+  isMovementBlocked,
+  Segment2D,
+} from "../util/Geometry";
 
 const REVERT_MATCH_EPSILON = 1.5;
 const REVERT_EXPIRY_MS = 1500;
@@ -14,6 +21,7 @@ function isTokenLayer(layer: Item["layer"]): boolean {
 export class MovementController {
   private reconciler: Reconciler;
   private wallReactor: WallReactor;
+  private openingReactor: OpeningReactor;
   private lastValidPositions: Map<string, Vector2> = new Map();
   private inFlightReverts: Map<string, number> = new Map();
   private unsubscribeReconcile: (() => void) | null = null;
@@ -23,10 +31,12 @@ export class MovementController {
   constructor(reconciler: Reconciler) {
     this.reconciler = reconciler;
     const wallReactor = reconciler.find(WallReactor);
-    if (!wallReactor) {
-      throw Error("MovementController requires WallReactor");
+    const openingReactor = reconciler.find(OpeningReactor);
+    if (!wallReactor || !openingReactor) {
+      throw Error("MovementController requires WallReactor and OpeningReactor");
     }
     this.wallReactor = wallReactor;
+    this.openingReactor = openingReactor;
   }
 
   start(): void {
@@ -113,7 +123,8 @@ export class MovementController {
       if (
         prevPos &&
         item.lastModifiedUserId === playerId &&
-        isMovementBlocked(prevPos, item.position, barriers)
+        isMovementBlocked(prevPos, item.position, barriers) &&
+        !this.canBypassBlockedMove(prevPos, item.position, barriers)
       ) {
         this.inFlightReverts.set(item.id, now + REVERT_EXPIRY_MS);
         reverts.push({ id: item.id, position: { ...prevPos } });
@@ -140,5 +151,41 @@ export class MovementController {
         }
       });
     }
+  }
+
+  private canBypassBlockedMove(
+    from: Vector2,
+    to: Vector2,
+    openingBarriers: Segment2D[]
+  ): boolean {
+    const fullBarriers = [
+      ...this.wallReactor.getSolidWallSegments(),
+      ...openingBarriers,
+    ];
+    const waypoints: Vector2[] = [];
+    for (const comp of this.openingReactor.getOpenings()) {
+      if (
+        !isOpeningPassable(comp.base) ||
+        !comp.worldCenter ||
+        !comp.worldNormal
+      ) {
+        continue;
+      }
+      const offset = Math.max(20, comp.wallStrokeWidth * 0.6 + 14);
+      waypoints.push(
+        {
+          x: comp.worldCenter.x + comp.worldNormal.x * offset,
+          y: comp.worldCenter.y + comp.worldNormal.y * offset,
+        },
+        {
+          x: comp.worldCenter.x - comp.worldNormal.x * offset,
+          y: comp.worldCenter.y - comp.worldNormal.y * offset,
+        }
+      );
+    }
+    waypoints.push(
+      ...extractWallCornerWaypoints(this.wallReactor.getSolidWallPolylines(), 16)
+    );
+    return hasReachableBypassPath(from, to, fullBarriers, waypoints);
   }
 }

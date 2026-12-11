@@ -141,9 +141,11 @@ export function Settings() {
     if (!el) {
       return;
     }
+    let lastHeight = 0;
     const updateHeight = () => {
-      const measured = Math.ceil(el.getBoundingClientRect().height);
-      if (measured > 0) {
+      const measured = Math.ceil(el.scrollHeight);
+      if (measured > 0 && measured !== lastHeight) {
+        lastHeight = measured;
         void OBR.action.setHeight(measured);
       }
     };

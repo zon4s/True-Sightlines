@@ -54,6 +54,8 @@ export class WallActor extends Actor {
   worldBounds: AABB | null = null;
   visionSegments: Segment2D[] = [];
   movementSegments: Segment2D[] = [];
+  solidWallSegments: Segment2D[] = [];
+  solidWallPolylines: Vector2[][] = [];
 
   constructor(reconciler: Reconciler, parent: Item) {
     super(reconciler);
@@ -99,10 +101,14 @@ export class WallActor extends Actor {
       oneWaySpecs,
       visionSegments,
       movementSegments,
+      solidWallSegments,
+      solidWallPolylines,
     } = this.computeGeometry(parent);
 
     this.visionSegments = visionSegments;
     this.movementSegments = movementSegments;
+    this.solidWallSegments = solidWallSegments;
+    this.solidWallPolylines = solidWallPolylines;
 
     this.syncWallGroup(parent, this.walls, doubleSidedSpecs, true);
     this.syncWallGroup(parent, this.oneWayWalls, oneWaySpecs, false);
@@ -170,6 +176,8 @@ export class WallActor extends Actor {
     oneWaySpecs: WallSpec[];
     visionSegments: Segment2D[];
     movementSegments: Segment2D[];
+    solidWallSegments: Segment2D[];
+    solidWallPolylines: Vector2[][];
   } {
     const allOpenings = this.openingReactor.getOpenings();
     const vision = WallHelpers.drawingToPolylines(
@@ -179,7 +187,8 @@ export class WallActor extends Actor {
       isVisionOpeningOpen
     );
 
-    const visionSegments = polylinesToSegments(vision.worldPolylines, true);
+    const solidWallSegments = polylinesToSegments(vision.worldPolylines, true);
+    const visionSegments = [...solidWallSegments];
     const movementSegments: Segment2D[] = [];
     const oneWaySpecs: WallSpec[] = [];
     const matching = this.collectMatchingOpenings(drawing, allOpenings);
@@ -214,14 +223,20 @@ export class WallActor extends Actor {
         continue;
       }
 
+      // Keep orientOneWayEndpoints unchanged so OBR doubleSided(false) visual sight stays accurate,
+      // while matching programmatic LoS and passage checks to the actual visible side.
       const [a, b] = orientOneWayEndpoints(op.worldEndpoints, allowedDir);
+      const effectiveAllowedDir: Vector2 = {
+        x: -allowedDir.x || 0,
+        y: -allowedDir.y || 0,
+      };
       const passable = isOpeningPassable(op.base);
 
       visionSegments.push({
         a,
         b,
         bounds: segmentBounds(a, b),
-        allowedDir,
+        allowedDir: effectiveAllowedDir,
       });
 
       if (op.wallId === drawing.id) {
@@ -239,7 +254,7 @@ export class WallActor extends Actor {
                 a,
                 b,
                 bounds: segmentBounds(a, b),
-                allowedDir,
+                allowedDir: effectiveAllowedDir,
               }
             : {
                 a,
@@ -258,6 +273,8 @@ export class WallActor extends Actor {
       oneWaySpecs,
       visionSegments,
       movementSegments,
+      solidWallSegments,
+      solidWallPolylines: vision.worldPolylines,
     };
   }
 
@@ -270,10 +287,14 @@ export class WallActor extends Actor {
       oneWaySpecs,
       visionSegments,
       movementSegments,
+      solidWallSegments,
+      solidWallPolylines,
     } = this.computeGeometry(drawing);
 
     this.visionSegments = visionSegments;
     this.movementSegments = movementSegments;
+    this.solidWallSegments = solidWallSegments;
+    this.solidWallPolylines = solidWallPolylines;
 
     return {
       doubleSided: doubleSidedSpecs.map((spec) =>

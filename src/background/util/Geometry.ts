@@ -332,3 +332,192 @@ export function isWithinInteractionDistance(
   }
   return false;
 }
+
+export function extractWallCornerWaypoints(
+  polylines: Vector2[][],
+  offset = 16
+): Vector2[] {
+  const candidates: Vector2[] = [];
+
+  for (const poly of polylines) {
+    const n = poly.length;
+    if (n < 3) {
+      continue;
+    }
+
+    let area2 = 0;
+    for (let i = 0; i < n; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % n];
+      area2 += a.x * b.y - b.x * a.y;
+    }
+    if (Math.abs(area2) < 1e-3) {
+      continue;
+    }
+
+    const orientation = area2 > 0 ? 1 : -1;
+    for (let i = 0; i < n; i++) {
+      const prev = poly[(i - 1 + n) % n];
+      const curr = poly[i];
+      const next = poly[(i + 1) % n];
+
+      const dx1 = curr.x - prev.x;
+      const dy1 = curr.y - prev.y;
+      const len1 = Math.hypot(dx1, dy1);
+      const dx2 = next.x - curr.x;
+      const dy2 = next.y - curr.y;
+      const len2 = Math.hypot(dx2, dy2);
+      if (len1 < EPSILON || len2 < EPSILON) {
+        continue;
+      }
+
+      const ux1 = dx1 / len1;
+      const uy1 = dy1 / len1;
+      const ux2 = dx2 / len2;
+      const uy2 = dy2 / len2;
+
+      const cross = ux1 * uy2 - uy1 * ux2;
+      if (cross * orientation <= 1e-4) {
+        continue;
+      }
+
+      const n1x = orientation * uy1;
+      const n1y = -orientation * ux1;
+      const n2x = orientation * uy2;
+      const n2y = -orientation * ux2;
+      const bx = n1x + n2x;
+      const by = n1y + n2y;
+      const bLen = Math.hypot(bx, by);
+      if (bLen < 1e-4) {
+        continue;
+      }
+
+      candidates.push({
+        x: curr.x + (bx / bLen) * offset,
+        y: curr.y + (by / bLen) * offset,
+      });
+    }
+  }
+
+  const deduped: Vector2[] = [];
+  for (const pt of candidates) {
+    let tooClose = false;
+    for (const existing of deduped) {
+      const dx = pt.x - existing.x;
+      const dy = pt.y - existing.y;
+      if (dx * dx + dy * dy < 64) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (!tooClose) {
+      deduped.push(pt);
+    }
+  }
+  return deduped;
+}
+
+export function hasReachableBypassPath(
+  from: Vector2,
+  to: Vector2,
+  fullBarriers: Segment2D[],
+  waypoints: Vector2[],
+  maxExpanded = 180
+): boolean {
+  if (!isMovementBlocked(from, to, fullBarriers)) {
+    return true;
+  }
+
+  const pad = Math.max(1200, Math.hypot(to.x - from.x, to.y - from.y) * 2);
+  const searchBounds: AABB = {
+    minX: Math.min(from.x, to.x) - pad,
+    minY: Math.min(from.y, to.y) - pad,
+    maxX: Math.max(from.x, to.x) + pad,
+    maxY: Math.max(from.y, to.y) + pad,
+  };
+
+  const nodes: Vector2[] = [from, to];
+  for (const wp of waypoints) {
+    if (
+      wp.x >= searchBounds.minX &&
+      wp.x <= searchBounds.maxX &&
+      wp.y >= searchBounds.minY &&
+      wp.y <= searchBounds.maxY
+    ) {
+      nodes.push(wp);
+    }
+  }
+
+  const count = nodes.length;
+  const startIdx = 0;
+  const goalIdx = 1;
+
+  const gScore = new Float64Array(count);
+  const fScore = new Float64Array(count);
+  const closed = new Uint8Array(count);
+  const inOpen = new Uint8Array(count);
+  gScore.fill(Infinity);
+  fScore.fill(Infinity);
+
+  gScore[startIdx] = 0;
+  fScore[startIdx] = Math.hypot(to.x - from.x, to.y - from.y);
+  const open: number[] = [startIdx];
+  inOpen[startIdx] = 1;
+
+  let expanded = 0;
+  while (open.length > 0 && expanded < maxExpanded) {
+    let bestPos = 0;
+    for (let i = 1; i < open.length; i++) {
+      if (fScore[open[i]] < fScore[open[bestPos]]) {
+        bestPos = i;
+      }
+    }
+
+    const u = open[bestPos];
+    open[bestPos] = open[open.length - 1];
+    open.pop();
+    inOpen[u] = 0;
+
+    if (u === goalIdx) {
+      return true;
+    }
+
+    closed[u] = 1;
+    expanded++;
+
+    if (
+      u !== startIdx &&
+      !isMovementBlocked(nodes[u], nodes[goalIdx], fullBarriers)
+    ) {
+      return true;
+    }
+
+    for (let v = 2; v < count; v++) {
+      if (closed[v]) {
+        continue;
+      }
+      const stepDist = Math.hypot(
+        nodes[v].x - nodes[u].x,
+        nodes[v].y - nodes[u].y
+      );
+      const tentativeG = gScore[u] + stepDist;
+      if (tentativeG >= gScore[v]) {
+        continue;
+      }
+      if (isMovementBlocked(nodes[u], nodes[v], fullBarriers)) {
+        continue;
+      }
+
+      gScore[v] = tentativeG;
+      fScore[v] =
+        tentativeG +
+        Math.hypot(nodes[goalIdx].x - nodes[v].x, nodes[goalIdx].y - nodes[v].y);
+      if (!inOpen[v]) {
+        open.push(v);
+        inOpen[v] = 1;
+      }
+    }
+  }
+
+  return false;
+}
