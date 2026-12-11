@@ -37,6 +37,25 @@ export function segmentBounds(a: Vector2, b: Vector2): AABB {
   };
 }
 
+export function extendSegment(
+  a: Vector2,
+  b: Vector2,
+  pad: number
+): [Vector2, Vector2] {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (len < EPSILON || pad <= 0) {
+    return [a, b];
+  }
+  const ux = dx / len;
+  const uy = dy / len;
+  return [
+    { x: a.x - ux * pad, y: a.y - uy * pad },
+    { x: b.x + ux * pad, y: b.y + uy * pad },
+  ];
+}
+
 export function computePointsBounds(points: Vector2[]): AABB | null {
   if (points.length === 0) {
     return null;

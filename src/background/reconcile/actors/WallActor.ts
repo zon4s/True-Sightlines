@@ -17,6 +17,7 @@ import { OpeningComponent, WallHelpers } from "../../util/WallHelpers";
 import {
   AABB,
   boundsOverlap,
+  extendSegment,
   getAllowedDirectionVector,
   polylinesToSegments,
   segmentBounds,
@@ -202,11 +203,15 @@ export class WallActor extends Actor {
       if (op.base.direction === "both") {
         // Two-way walls and closed openings rely on native OBR corner-safe collision
         if (op.wallId === drawing.id && !isOpeningPassable(op.base)) {
-          const [p0, p1] = op.worldEndpoints;
+          const [ea, eb] = extendSegment(
+            op.worldEndpoints[0],
+            op.worldEndpoints[1],
+            12
+          );
           movementSegments.push({
-            a: p0,
-            b: p1,
-            bounds: segmentBounds(p0, p1),
+            a: ea,
+            b: eb,
+            bounds: segmentBounds(ea, eb),
           });
         }
         continue;
@@ -248,18 +253,19 @@ export class WallActor extends Actor {
           blocking: !passable,
         });
 
+        const [ea, eb] = extendSegment(a, b, 12);
         movementSegments.push(
           passable
             ? {
-                a,
-                b,
-                bounds: segmentBounds(a, b),
+                a: ea,
+                b: eb,
+                bounds: segmentBounds(ea, eb),
                 allowedDir: effectiveAllowedDir,
               }
             : {
-                a,
-                b,
-                bounds: segmentBounds(a, b),
+                a: ea,
+                b: eb,
+                bounds: segmentBounds(ea, eb),
               }
         );
       }

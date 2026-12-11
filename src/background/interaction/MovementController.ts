@@ -5,7 +5,6 @@ import { Reconciler } from "../reconcile/Reconciler";
 import { OpeningReactor } from "../reconcile/reactors/OpeningReactor";
 import { WallReactor } from "../reconcile/reactors/WallReactor";
 import {
-  extractWallCornerWaypoints,
   hasReachableBypassPath,
   isMovementBlocked,
   Segment2D,
@@ -183,9 +182,9 @@ export class MovementController {
         }
       );
     }
-    waypoints.push(
-      ...extractWallCornerWaypoints(this.wallReactor.getSolidWallPolylines(), 16)
-    );
+    if (waypoints.length === 0) {
+      return false;
+    }
     return hasReachableBypassPath(from, to, fullBarriers, waypoints);
   }
 }

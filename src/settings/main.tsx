@@ -22,18 +22,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
               ? "rgba(255, 255, 255, 0.38)"
               : "rgba(0, 0, 0, 0.38)";
             return {
-              html: {
-                colorScheme: isDark ? "dark" : "light",
-                height: "100%",
-                overflowX: "hidden",
-                overflowY: "auto",
-                scrollbarWidth: "thin",
-                scrollbarColor: `${thumb} transparent`,
-              },
-              body: {
-                margin: 0,
-                padding: 0,
-                height: "100%",
+              "html, body": {
                 overflowX: "hidden",
                 overflowY: "auto",
                 scrollbarWidth: "thin",
