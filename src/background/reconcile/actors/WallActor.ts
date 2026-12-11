@@ -27,9 +27,23 @@ import { OpeningReactor } from "../reactors/OpeningReactor";
 
 const isVisionOpeningOpen = (opening: Opening) => opening.open;
 
+export interface OneWayWallHandle {
+  wallId: string;
+  center: Vector2;
+  allowedDir: Vector2;
+  passable: boolean;
+  blocking: boolean;
+}
+
 interface WallSpec {
   points: Vector2[];
   blocking: boolean;
+}
+
+interface OneWayWallSpec extends WallSpec {
+  center: Vector2;
+  allowedDir: Vector2;
+  passable: boolean;
 }
 
 function orientOneWayEndpoints(
@@ -57,6 +71,7 @@ export class WallActor extends Actor {
   movementSegments: Segment2D[] = [];
   solidWallSegments: Segment2D[] = [];
   solidWallPolylines: Vector2[][] = [];
+  oneWayHandles: OneWayWallHandle[] = [];
 
   constructor(reconciler: Reconciler, parent: Item) {
     super(reconciler);
@@ -70,9 +85,11 @@ export class WallActor extends Actor {
         parent,
         this.reconciler.CanvasKit
       );
-      const { doubleSided, oneWay } = this.buildWallsAndSegments(parent);
+      const { doubleSided, oneWay, oneWaySpecs } =
+        this.buildWallsAndSegments(parent);
       this.walls = doubleSided.map((item) => item.id);
       this.oneWayWalls = oneWay.map((item) => item.id);
+      this.oneWayHandles = this.buildOneWayHandles(oneWaySpecs);
       const allWalls = [...doubleSided, ...oneWay];
       if (allWalls.length > 0) {
         this.reconciler.patcher.addItems(...allWalls);
@@ -81,6 +98,7 @@ export class WallActor extends Actor {
   }
 
   delete(): void {
+    this.oneWayHandles = [];
     const allIds = [...this.walls, ...this.oneWayWalls];
     if (allIds.length > 0) {
       this.reconciler.patcher.deleteItems(...allIds);
@@ -113,6 +131,21 @@ export class WallActor extends Actor {
 
     this.syncWallGroup(parent, this.walls, doubleSidedSpecs, true);
     this.syncWallGroup(parent, this.oneWayWalls, oneWaySpecs, false);
+    this.oneWayHandles = this.buildOneWayHandles(oneWaySpecs);
+  }
+
+  private buildOneWayHandles(specs: OneWayWallSpec[]): OneWayWallHandle[] {
+    const handles: OneWayWallHandle[] = [];
+    for (let i = 0; i < this.oneWayWalls.length && i < specs.length; i++) {
+      handles.push({
+        wallId: this.oneWayWalls[i],
+        center: specs[i].center,
+        allowedDir: specs[i].allowedDir,
+        passable: specs[i].passable,
+        blocking: specs[i].blocking,
+      });
+    }
+    return handles;
   }
 
   private syncWallGroup(
@@ -174,7 +207,7 @@ export class WallActor extends Actor {
 
   private computeGeometry(drawing: Drawing): {
     doubleSidedSpecs: WallSpec[];
-    oneWaySpecs: WallSpec[];
+    oneWaySpecs: OneWayWallSpec[];
     visionSegments: Segment2D[];
     movementSegments: Segment2D[];
     solidWallSegments: Segment2D[];
@@ -191,7 +224,7 @@ export class WallActor extends Actor {
     const solidWallSegments = polylinesToSegments(vision.worldPolylines, true);
     const visionSegments = [...solidWallSegments];
     const movementSegments: Segment2D[] = [];
-    const oneWaySpecs: WallSpec[] = [];
+    const oneWaySpecs: OneWayWallSpec[] = [];
     const matching = this.collectMatchingOpenings(drawing, allOpenings);
     const drawingTransform = MathM.fromItem(drawing);
 
@@ -217,7 +250,7 @@ export class WallActor extends Actor {
         continue;
       }
 
-      if (!op.worldNormal) {
+      if (!op.worldNormal || !op.worldCenter) {
         continue;
       }
       const allowedDir = getAllowedDirectionVector(
@@ -229,7 +262,7 @@ export class WallActor extends Actor {
       }
 
       // Keep orientOneWayEndpoints unchanged so OBR doubleSided(false) visual sight stays accurate,
-      // while matching programmatic LoS and passage checks to the actual visible side.
+      // while matching programmatic LoS and dynamic blocking checks to the actual visible side.
       const [a, b] = orientOneWayEndpoints(op.worldEndpoints, allowedDir);
       const effectiveAllowedDir: Vector2 = {
         x: -allowedDir.x || 0,
@@ -250,24 +283,11 @@ export class WallActor extends Actor {
             inverseTransformPoint(drawingTransform, a),
             inverseTransformPoint(drawingTransform, b),
           ],
-          blocking: !passable,
+          blocking: true,
+          center: op.worldCenter,
+          allowedDir: effectiveAllowedDir,
+          passable,
         });
-
-        const [ea, eb] = extendSegment(a, b, 12);
-        movementSegments.push(
-          passable
-            ? {
-                a: ea,
-                b: eb,
-                bounds: segmentBounds(ea, eb),
-                allowedDir: effectiveAllowedDir,
-              }
-            : {
-                a: ea,
-                b: eb,
-                bounds: segmentBounds(ea, eb),
-              }
-        );
       }
     }
 
@@ -287,6 +307,7 @@ export class WallActor extends Actor {
   private buildWallsAndSegments(drawing: Drawing): {
     doubleSided: Wall[];
     oneWay: Wall[];
+    oneWaySpecs: OneWayWallSpec[];
   } {
     const {
       doubleSidedSpecs,
@@ -309,6 +330,7 @@ export class WallActor extends Actor {
       oneWay: oneWaySpecs.map((spec) =>
         this.polylineToWall(drawing, spec.points, false, spec.blocking)
       ),
+      oneWaySpecs,
     };
   }
 

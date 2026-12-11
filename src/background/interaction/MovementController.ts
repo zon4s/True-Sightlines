@@ -1,6 +1,7 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-import OBR, { Item, Vector2 } from "@owlbear-rodeo/sdk";
+import OBR, { isWall, Item, Vector2 } from "@owlbear-rodeo/sdk";
 import { isOpeningPassable } from "../../types/Opening";
+import { getPluginId } from "../../util/getPluginId";
 import { Reconciler } from "../reconcile/Reconciler";
 import { OpeningReactor } from "../reconcile/reactors/OpeningReactor";
 import { WallReactor } from "../reconcile/reactors/WallReactor";
@@ -8,6 +9,7 @@ import {
   hasReachableBypassPath,
   isMovementBlocked,
   Segment2D,
+  shouldBlockOneWayForPoint,
 } from "../util/Geometry";
 
 const REVERT_MATCH_EPSILON = 1.5;
@@ -24,7 +26,9 @@ export class MovementController {
   private lastValidPositions: Map<string, Vector2> = new Map();
   private inFlightReverts: Map<string, number> = new Map();
   private unsubscribeReconcile: (() => void) | null = null;
+  private unsubscribePlayer: (() => void) | null = null;
   private playerId: string | null = null;
+  private selectedIds: string[] = [];
   private active = false;
 
   constructor(reconciler: Reconciler) {
@@ -48,12 +52,28 @@ export class MovementController {
       void OBR.player.getId().then((id) => {
         if (this.active) {
           this.playerId = id;
+          this.syncOneWayWallBlocking(this.reconciler.getItems());
         }
       });
     }
-    this.seedPositions(this.reconciler.getItems());
+    void OBR.player.getSelection().then((sel) => {
+      if (this.active) {
+        this.selectedIds = sel ?? [];
+        this.syncOneWayWallBlocking(this.reconciler.getItems());
+      }
+    });
+    this.unsubscribePlayer = OBR.player.onChange((player) => {
+      this.selectedIds = player.selection ?? [];
+      this.syncOneWayWallBlocking(this.reconciler.getItems());
+    });
+
+    const initialItems = this.reconciler.getItems();
+    this.seedPositions(initialItems);
+    this.syncOneWayWallBlocking(initialItems);
+
     this.unsubscribeReconcile = this.reconciler.onAfterReconcile((items) => {
       this.handleItems(items);
+      this.syncOneWayWallBlocking(items);
     });
   }
 
@@ -64,8 +84,93 @@ export class MovementController {
     this.active = false;
     this.unsubscribeReconcile?.();
     this.unsubscribeReconcile = null;
+    this.unsubscribePlayer?.();
+    this.unsubscribePlayer = null;
+    this.selectedIds = [];
     this.lastValidPositions.clear();
     this.inFlightReverts.clear();
+  }
+
+  private getReferenceTokenPositions(items: Item[]): Vector2[] {
+    const playerId = this.playerId ?? (OBR.player.id || null);
+    const selectedSet =
+      this.selectedIds.length > 0 ? new Set(this.selectedIds) : null;
+    const selected: Vector2[] = [];
+    const owned: Vector2[] = [];
+    const lit: Vector2[] = [];
+
+    for (const item of items) {
+      if (!item.visible || !isTokenLayer(item.layer)) {
+        continue;
+      }
+      if (selectedSet?.has(item.id)) {
+        selected.push(item.position);
+      }
+      if (playerId && item.createdUserId === playerId) {
+        owned.push(item.position);
+      } else if (getPluginId("light") in item.metadata) {
+        lit.push(item.position);
+      }
+    }
+
+    if (selected.length > 0) {
+      return selected;
+    }
+    return owned.length > 0 ? owned : lit;
+  }
+
+  private syncOneWayWallBlocking(items: Item[]): void {
+    if (!this.active || !this.reconciler.isReady()) {
+      return;
+    }
+    const handles = this.wallReactor.getOneWayWallHandles();
+    if (handles.length === 0) {
+      return;
+    }
+
+    const refPositions = this.getReferenceTokenPositions(items);
+    const changes = new Map<string, boolean>();
+
+    for (const handle of handles) {
+      let desiredBlocking = true;
+      if (handle.passable && refPositions.length > 0) {
+        let nearest = refPositions[0];
+        let bestDistSq = Infinity;
+        for (const pos of refPositions) {
+          const dx = pos.x - handle.center.x;
+          const dy = pos.y - handle.center.y;
+          const distSq = dx * dx + dy * dy;
+          if (distSq < bestDistSq) {
+            bestDistSq = distSq;
+            nearest = pos;
+          }
+        }
+        desiredBlocking = shouldBlockOneWayForPoint(
+          nearest,
+          handle.center,
+          handle.allowedDir,
+          handle.passable
+        );
+      }
+
+      if (handle.blocking !== desiredBlocking) {
+        handle.blocking = desiredBlocking;
+        changes.set(handle.wallId, desiredBlocking);
+      }
+    }
+
+    if (changes.size > 0) {
+      void OBR.scene.local.updateItems([...changes.keys()], (drafts) => {
+        for (const item of drafts) {
+          if (isWall(item)) {
+            const next = changes.get(item.id);
+            if (next !== undefined) {
+              item.blocking = next;
+            }
+          }
+        }
+      });
+    }
   }
 
   private seedPositions(items: Item[]): void {

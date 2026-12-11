@@ -7,7 +7,7 @@ import { isDrawing } from "../../../types/Drawing";
 import { boundsOverlap, Segment2D } from "../../util/Geometry";
 import { Vector2 } from "@owlbear-rodeo/sdk";
 import { OpeningReactor } from "./OpeningReactor";
-import { WallActor } from "../actors/WallActor";
+import { OneWayWallHandle, WallActor } from "../actors/WallActor";
 
 export class WallReactor extends Reactor {
   private openingReactor: OpeningReactor;
@@ -15,6 +15,7 @@ export class WallReactor extends Reactor {
   private movementSegments: Segment2D[] = [];
   private solidWallSegments: Segment2D[] = [];
   private solidWallPolylines: Vector2[][] = [];
+  private oneWayHandles: OneWayWallHandle[] = [];
 
   constructor(reconciler: Reconciler) {
     super(reconciler, WallActor);
@@ -35,12 +36,14 @@ export class WallReactor extends Reactor {
     this.movementSegments = [];
     this.solidWallSegments = [];
     this.solidWallPolylines = [];
+    this.oneWayHandles = [];
     for (const actor of this.actors.values()) {
       if (actor instanceof WallActor) {
         this.visionSegments.push(...actor.visionSegments);
         this.movementSegments.push(...actor.movementSegments);
         this.solidWallSegments.push(...actor.solidWallSegments);
         this.solidWallPolylines.push(...actor.solidWallPolylines);
+        this.oneWayHandles.push(...actor.oneWayHandles);
       }
     }
   }
@@ -82,5 +85,9 @@ export class WallReactor extends Reactor {
 
   getSolidWallPolylines(): Vector2[][] {
     return this.solidWallPolylines;
+  }
+
+  getOneWayWallHandles(): OneWayWallHandle[] {
+    return this.oneWayHandles;
   }
 }

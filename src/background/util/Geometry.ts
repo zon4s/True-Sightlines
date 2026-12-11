@@ -184,6 +184,21 @@ export function getAllowedDirectionVector(
   return { x: -canonicalUp.x || 0, y: -canonicalUp.y || 0 };
 }
 
+export function shouldBlockOneWayForPoint(
+  point: Vector2,
+  openingCenter: Vector2,
+  allowedDir: Vector2,
+  passable: boolean
+): boolean {
+  if (!passable) {
+    return true;
+  }
+  const side =
+    (point.x - openingCenter.x) * allowedDir.x +
+    (point.y - openingCenter.y) * allowedDir.y;
+  return side >= 0;
+}
+
 export function isMovementBlocked(
   from: Vector2,
   to: Vector2,
