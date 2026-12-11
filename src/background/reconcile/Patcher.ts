@@ -7,9 +7,14 @@ export class Patcher {
   private deletions: string[] = [];
   private updates: Map<string, ((item: Item) => void)[]> = new Map();
   private ready = false;
+  private pending: Promise<void> = Promise.resolve();
 
   setReady(ready: boolean) {
     this.ready = ready;
+  }
+
+  whenSubmitted(): Promise<void> {
+    return this.pending;
   }
 
   addItems(...items: Item[]) {
@@ -31,25 +36,30 @@ export class Patcher {
     }
   }
 
-  async submitChanges() {
-    if (this.deletions.length > 0) {
-      const deletions = this.deletions;
-      this.deletions = [];
-      if (this.ready) {
+  submitChanges(): Promise<void> {
+    const deletions = this.deletions;
+    const additions = this.additions;
+    const updates = new Map(this.updates);
+    this.deletions = [];
+    this.additions = [];
+    this.updates.clear();
+
+    if (
+      deletions.length === 0 &&
+      additions.length === 0 &&
+      updates.size === 0
+    ) {
+      return this.pending;
+    }
+
+    this.pending = this.pending.then(async () => {
+      if (deletions.length > 0 && this.ready) {
         await OBR.scene.local.deleteItems(deletions);
       }
-    }
-    if (this.additions.length > 0) {
-      const additions = this.additions;
-      this.additions = [];
-      if (this.ready) {
+      if (additions.length > 0 && this.ready) {
         await OBR.scene.local.addItems(additions);
       }
-    }
-    if (this.updates.size > 0) {
-      const updates = new Map(this.updates);
-      this.updates.clear();
-      if (this.ready) {
+      if (updates.size > 0 && this.ready) {
         await OBR.scene.local.updateItems([...updates.keys()], (items) => {
           for (const item of items) {
             const itemUpdates = updates.get(item.id);
@@ -61,6 +71,8 @@ export class Patcher {
           }
         });
       }
-    }
+    });
+
+    return this.pending;
   }
 }

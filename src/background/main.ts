@@ -48,6 +48,7 @@ let userLangPref = loadUserLanguagePref();
 let effectiveLanguage = resolveEffectiveLanguage(roomSettings, userLangPref);
 
 function applyRoleControllers(role: "GM" | "PLAYER"): void {
+  reconciler?.setRole(role);
   if (role === "PLAYER") {
     playerOverlay?.start();
     playerInteraction?.start();
@@ -85,6 +86,7 @@ async function init(): Promise<void> {
   let currentRole: "GM" | "PLAYER" = initialRole;
 
   reconciler = new Reconciler(CanvasKitInstance);
+  reconciler.setRole(currentRole);
   reconciler.register(new LightReactor(reconciler));
   reconciler.register(new SelfLightReactor(reconciler));
   reconciler.register(new OpeningReactor(reconciler));

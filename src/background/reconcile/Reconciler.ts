@@ -12,6 +12,7 @@ export class Reconciler {
   private afterReconcileListeners: Set<(items: Item[]) => void> = new Set();
   private subscriptions: VoidFunction[] = [];
   private ready = false;
+  private role: "GM" | "PLAYER" = "PLAYER";
 
   patcher: Patcher = new Patcher();
 
@@ -41,6 +42,14 @@ export class Reconciler {
 
   isReady(): boolean {
     return this.ready;
+  }
+
+  setRole(role: "GM" | "PLAYER"): void {
+    this.role = role;
+  }
+
+  getRole(): "GM" | "PLAYER" {
+    return this.role;
   }
 
   onAfterReconcile(listener: (items: Item[]) => void): () => void {

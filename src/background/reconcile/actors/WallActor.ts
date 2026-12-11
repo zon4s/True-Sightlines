@@ -283,7 +283,7 @@ export class WallActor extends Actor {
             inverseTransformPoint(drawingTransform, a),
             inverseTransformPoint(drawingTransform, b),
           ],
-          blocking: true,
+          blocking: this.reconciler.getRole() === "PLAYER",
           center: op.worldCenter,
           allowedDir: effectiveAllowedDir,
           passable,

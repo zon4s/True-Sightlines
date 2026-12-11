@@ -1,6 +1,8 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import OBR, { isWall, Item, Vector2 } from "@owlbear-rodeo/sdk";
+import { LightConfig } from "../../types/LightConfig";
 import { isOpeningPassable } from "../../types/Opening";
+import { getMetadata } from "../../util/getMetadata";
 import { getPluginId } from "../../util/getPluginId";
 import { Reconciler } from "../reconcile/Reconciler";
 import { OpeningReactor } from "../reconcile/reactors/OpeningReactor";
@@ -29,6 +31,7 @@ export class MovementController {
   private unsubscribePlayer: (() => void) | null = null;
   private playerId: string | null = null;
   private selectedIds: string[] = [];
+  private syncGeneration = 0;
   private active = false;
 
   constructor(reconciler: Reconciler) {
@@ -52,28 +55,28 @@ export class MovementController {
       void OBR.player.getId().then((id) => {
         if (this.active) {
           this.playerId = id;
-          this.syncOneWayWallBlocking(this.reconciler.getItems());
+          void this.syncOneWayWallBlocking();
         }
       });
     }
     void OBR.player.getSelection().then((sel) => {
       if (this.active) {
         this.selectedIds = sel ?? [];
-        this.syncOneWayWallBlocking(this.reconciler.getItems());
+        void this.syncOneWayWallBlocking();
       }
     });
     this.unsubscribePlayer = OBR.player.onChange((player) => {
       this.selectedIds = player.selection ?? [];
-      this.syncOneWayWallBlocking(this.reconciler.getItems());
+      void this.syncOneWayWallBlocking();
     });
 
     const initialItems = this.reconciler.getItems();
     this.seedPositions(initialItems);
-    this.syncOneWayWallBlocking(initialItems);
+    void this.syncOneWayWallBlocking();
 
     this.unsubscribeReconcile = this.reconciler.onAfterReconcile((items) => {
       this.handleItems(items);
-      this.syncOneWayWallBlocking(items);
+      void this.syncOneWayWallBlocking();
     });
   }
 
@@ -82,6 +85,7 @@ export class MovementController {
       return;
     }
     this.active = false;
+    this.syncGeneration++;
     this.unsubscribeReconcile?.();
     this.unsubscribeReconcile = null;
     this.unsubscribePlayer?.();
@@ -89,6 +93,32 @@ export class MovementController {
     this.selectedIds = [];
     this.lastValidPositions.clear();
     this.inFlightReverts.clear();
+    if (this.reconciler.isReady()) {
+      void this.releaseOneWayWalls();
+    }
+  }
+
+  private async releaseOneWayWalls(): Promise<void> {
+    await this.reconciler.patcher.whenSubmitted();
+    if (this.active || !this.reconciler.isReady()) {
+      return;
+    }
+    const toRelease: string[] = [];
+    for (const handle of this.wallReactor.getOneWayWallHandles()) {
+      if (handle.blocking) {
+        handle.blocking = false;
+        toRelease.push(handle.wallId);
+      }
+    }
+    if (toRelease.length > 0) {
+      await OBR.scene.local.updateItems(toRelease, (drafts) => {
+        for (const item of drafts) {
+          if (isWall(item)) {
+            item.blocking = false;
+          }
+        }
+      });
+    }
   }
 
   private getReferenceTokenPositions(items: Item[]): Vector2[] {
@@ -97,7 +127,8 @@ export class MovementController {
       this.selectedIds.length > 0 ? new Set(this.selectedIds) : null;
     const selected: Vector2[] = [];
     const owned: Vector2[] = [];
-    const lit: Vector2[] = [];
+    const primaryLit: Vector2[] = [];
+    const secondaryLit: Vector2[] = [];
 
     for (const item of items) {
       if (!item.visible || !isTokenLayer(item.layer)) {
@@ -109,20 +140,40 @@ export class MovementController {
       if (playerId && item.createdUserId === playerId) {
         owned.push(item.position);
       } else if (getPluginId("light") in item.metadata) {
-        lit.push(item.position);
+        const lightConfig = getMetadata<LightConfig>(
+          item.metadata,
+          getPluginId("light"),
+          {}
+        );
+        if (lightConfig.lightType === "SECONDARY") {
+          secondaryLit.push(item.position);
+        } else {
+          primaryLit.push(item.position);
+        }
       }
     }
 
     if (selected.length > 0) {
       return selected;
     }
-    return owned.length > 0 ? owned : lit;
+    if (owned.length > 0) {
+      return owned;
+    }
+    return primaryLit.length > 0 ? primaryLit : secondaryLit;
   }
 
-  private syncOneWayWallBlocking(items: Item[]): void {
-    if (!this.active || !this.reconciler.isReady()) {
+  private async syncOneWayWallBlocking(): Promise<void> {
+    const gen = ++this.syncGeneration;
+    await this.reconciler.patcher.whenSubmitted();
+    if (
+      !this.active ||
+      gen !== this.syncGeneration ||
+      !this.reconciler.isReady()
+    ) {
       return;
     }
+
+    const items = this.reconciler.getItems();
     const handles = this.wallReactor.getOneWayWallHandles();
     if (handles.length === 0) {
       return;
@@ -160,7 +211,7 @@ export class MovementController {
     }
 
     if (changes.size > 0) {
-      void OBR.scene.local.updateItems([...changes.keys()], (drafts) => {
+      await OBR.scene.local.updateItems([...changes.keys()], (drafts) => {
         for (const item of drafts) {
           if (isWall(item)) {
             const next = changes.get(item.id);
