@@ -75,6 +75,10 @@ export function applyObrTheme(theme: Theme): void {
     "--ts-scroll-thumb-hover",
     isLight ? "rgba(0, 0, 0, 0.52)" : "rgba(255, 255, 255, 0.45)"
   );
+  root.setProperty(
+    "--ts-divider",
+    isLight ? "rgba(0, 0, 0, 0.12)" : "rgba(255, 255, 255, 0.12)"
+  );
 }
 
 export function applyDocumentLanguage(lang: Language): void {

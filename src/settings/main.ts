@@ -26,9 +26,22 @@ import {
   SETTINGS_CHANGED_CHANNEL,
   UserLanguagePref,
 } from "../types/Settings";
-import { applyDocumentLanguage, applyObrTheme, debounce } from "../ui/dom";
+import {
+  applyDocumentLanguage,
+  applyObrTheme,
+  createSvgIcon,
+  debounce,
+  SvgIconSpec,
+} from "../ui/dom";
 import { createNumberInput, NumberInputControl } from "../ui/numberInput";
 import { getPluginId } from "../util/getPluginId";
+
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-12)
+const ICON_CHEVRON_DOWN: SvgIconSpec = {
+  viewBox: "0 0 24 24",
+  fill: "currentColor",
+  children: [{ tag: "path", attrs: { d: "M7 10l5 5 5-5z" } }],
+};
 
 const BINDING_OPTIONS: {
   value: ClickModifierBinding;
@@ -173,6 +186,7 @@ function initSettings(): void {
     label: string;
     value: string;
     items: { value: string; label: string }[];
+    wide?: boolean;
     onChange: (value: string) => void;
   }): HTMLDivElement {
     const row = document.createElement("div");
@@ -182,6 +196,11 @@ function initSettings(): void {
     label.className = "ts-label";
     label.htmlFor = options.id;
     label.textContent = options.label;
+
+    const wrap = document.createElement("div");
+    wrap.className = options.wide
+      ? "ts-select-wrap ts-select-wrap--wide"
+      : "ts-select-wrap";
 
     const select = document.createElement("select");
     select.id = options.id;
@@ -199,8 +218,27 @@ function initSettings(): void {
     }
 
     select.addEventListener("change", () => options.onChange(select.value));
-    row.append(label, select);
+    wrap.append(select, createSvgIcon(ICON_CHEVRON_DOWN, "ts-select-chevron"));
+    row.append(label, wrap);
     return row;
+  }
+
+  function createDivider(): HTMLHRElement {
+    const hr = document.createElement("hr");
+    hr.className = "ts-divider";
+    return hr;
+  }
+
+  function createSection(title: string): {
+    section: HTMLElement;
+  } {
+    const section = document.createElement("section");
+    section.className = "ts-section";
+    const heading = document.createElement("h2");
+    heading.className = "ts-section-title";
+    heading.textContent = title;
+    section.appendChild(heading);
+    return { section };
   }
 
   function createSwitchRow(options: {
@@ -256,13 +294,10 @@ function initSettings(): void {
     form.className = "ts-form";
     form.addEventListener("submit", (e) => e.preventDefault());
 
+    form.appendChild(createDivider());
+
     // Language section
-    const langFieldset = document.createElement("fieldset");
-    langFieldset.className = "ts-section";
-    const langLegend = document.createElement("legend");
-    langLegend.className = "ts-legend";
-    langLegend.textContent = t(lang, "language");
-    langFieldset.appendChild(langLegend);
+    const { section: langSection } = createSection(t(lang, "language"));
 
     if (role === "GM") {
       const roomLangRow = document.createElement("div");
@@ -293,15 +328,16 @@ function initSettings(): void {
       }
 
       roomLangRow.append(roomLangLabel, seg);
-      langFieldset.appendChild(roomLangRow);
+      langSection.appendChild(roomLangRow);
     }
 
-    langFieldset.appendChild(
+    langSection.appendChild(
       createSelectRow({
         id: "ts-my-language",
         name: "myLanguage",
         label: t(lang, "myLanguage"),
         value: userLangPref,
+        wide: true,
         items: [
           { value: "room", label: t(lang, "roomDefault") },
           { value: "en", label: "English" },
@@ -315,18 +351,16 @@ function initSettings(): void {
         },
       })
     );
-    form.appendChild(langFieldset);
+    form.appendChild(langSection);
 
     if (role === "GM") {
       // Interaction Distance section
-      const distFieldset = document.createElement("fieldset");
-      distFieldset.className = "ts-section";
-      const distLegend = document.createElement("legend");
-      distLegend.className = "ts-legend";
-      distLegend.textContent = t(lang, "interactionDistance");
-      distFieldset.appendChild(distLegend);
+      form.appendChild(createDivider());
+      const { section: distSection } = createSection(
+        t(lang, "interactionDistance")
+      );
 
-      distFieldset.appendChild(
+      distSection.appendChild(
         createSwitchRow({
           id: "ts-limit-distance",
           name: "limitDistance",
@@ -352,17 +386,13 @@ function initSettings(): void {
             updateRoomSettings({ interactionDistanceFt: val }, false),
         });
         activeNumberControl = num;
-        distFieldset.appendChild(num.element);
+        distSection.appendChild(num.element);
       }
-      form.appendChild(distFieldset);
+      form.appendChild(distSection);
 
       // Bulk Actions section
-      const bulkFieldset = document.createElement("fieldset");
-      bulkFieldset.className = "ts-section";
-      const bulkLegend = document.createElement("legend");
-      bulkLegend.className = "ts-legend";
-      bulkLegend.textContent = t(lang, "bulkActions");
-      bulkFieldset.appendChild(bulkLegend);
+      form.appendChild(createDivider());
+      const { section: bulkSection } = createSection(t(lang, "bulkActions"));
 
       const scopeGroup = document.createElement("div");
       scopeGroup.className = "ts-seg-group ts-seg-group--full";
@@ -388,7 +418,7 @@ function initSettings(): void {
         });
         scopeGroup.appendChild(btn);
       }
-      bulkFieldset.appendChild(scopeGroup);
+      bulkSection.appendChild(scopeGroup);
 
       const bulkBtns = document.createElement("div");
       bulkBtns.className = "ts-action-row";
@@ -410,16 +440,12 @@ function initSettings(): void {
       );
 
       bulkBtns.append(openAllBtn, closeAllBtn);
-      bulkFieldset.appendChild(bulkBtns);
-      form.appendChild(bulkFieldset);
+      bulkSection.appendChild(bulkBtns);
+      form.appendChild(bulkSection);
 
       // GM Controls section
-      const gmFieldset = document.createElement("fieldset");
-      gmFieldset.className = "ts-section";
-      const gmLegend = document.createElement("legend");
-      gmLegend.className = "ts-legend";
-      gmLegend.textContent = t(lang, "gmControls");
-      gmFieldset.appendChild(gmLegend);
+      form.appendChild(createDivider());
+      const { section: gmSection } = createSection(t(lang, "gmControls"));
 
       const bindingFields = [
         ["doorToggle", "doorToggle"],
@@ -430,7 +456,7 @@ function initSettings(): void {
       ] as const;
 
       for (const [field, labelKey] of bindingFields) {
-        gmFieldset.appendChild(
+        gmSection.appendChild(
           createSelectRow({
             id: `ts-gm-${field}`,
             name: field,
@@ -446,7 +472,7 @@ function initSettings(): void {
         );
       }
 
-      gmFieldset.appendChild(
+      gmSection.appendChild(
         createSwitchRow({
           id: "ts-double-click-delete",
           name: "doubleClickDelete",
@@ -457,10 +483,10 @@ function initSettings(): void {
         })
       );
 
-      const shortcutsSub = document.createElement("div");
-      shortcutsSub.className = "ts-legend";
+      const shortcutsSub = document.createElement("h3");
+      shortcutsSub.className = "ts-section-title ts-section-title--sub";
       shortcutsSub.textContent = t(lang, "toolShortcuts");
-      gmFieldset.appendChild(shortcutsSub);
+      gmSection.appendChild(shortcutsSub);
 
       const shortcutsGrid = document.createElement("div");
       shortcutsGrid.className = "ts-grid-3";
@@ -495,26 +521,22 @@ function initSettings(): void {
         cell.append(lbl, inp);
         shortcutsGrid.appendChild(cell);
       }
-      gmFieldset.appendChild(shortcutsGrid);
+      gmSection.appendChild(shortcutsGrid);
 
       if (findGmControlConflicts(gmControls).length > 0) {
         const warn = document.createElement("div");
         warn.className = "ts-warning-banner";
         warn.setAttribute("role", "status");
         warn.textContent = t(lang, "hotkeyConflictWarning");
-        gmFieldset.appendChild(warn);
+        gmSection.appendChild(warn);
       }
 
-      form.appendChild(gmFieldset);
+      form.appendChild(gmSection);
     }
 
     // Player Controls section
-    const playerFieldset = document.createElement("fieldset");
-    playerFieldset.className = "ts-section";
-    const playerLegend = document.createElement("legend");
-    playerLegend.className = "ts-legend";
-    playerLegend.textContent = t(lang, "playerControls");
-    playerFieldset.appendChild(playerLegend);
+    form.appendChild(createDivider());
+    const { section: playerSection } = createSection(t(lang, "playerControls"));
 
     const clickRow = document.createElement("div");
     clickRow.className = "ts-row";
@@ -546,7 +568,7 @@ function initSettings(): void {
       clickSeg.appendChild(btn);
     }
     clickRow.append(clickLabel, clickSeg);
-    playerFieldset.appendChild(clickRow);
+    playerSection.appendChild(clickRow);
 
     const quickRow = document.createElement("div");
     quickRow.className = "ts-row";
@@ -570,8 +592,8 @@ function initSettings(): void {
       updatePlayerControls({ quickInteractShortcut: clean });
     });
     quickRow.append(quickLbl, quickInp);
-    playerFieldset.appendChild(quickRow);
-    form.appendChild(playerFieldset);
+    playerSection.appendChild(quickRow);
+    form.appendChild(playerSection);
 
     const resetBtn = document.createElement("button");
     resetBtn.type = "button";

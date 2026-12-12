@@ -18,6 +18,7 @@
   --ts-error: #f44336;
   --ts-scroll-thumb: rgba(255, 255, 255, 0.3);
   --ts-scroll-thumb-hover: rgba(255, 255, 255, 0.45);
+  --ts-divider: rgba(255, 255, 255, 0.12);
   --ts-focus-ring: #bb99ff;
 }
 
@@ -35,6 +36,7 @@
     --ts-secondary-text: #ffffff;
     --ts-scroll-thumb: rgba(26, 28, 38, 0.34);
     --ts-scroll-thumb-hover: rgba(26, 28, 38, 0.52);
+    --ts-divider: rgba(0, 0, 0, 0.12);
     --ts-focus-ring: #6750a4;
   }
 }
