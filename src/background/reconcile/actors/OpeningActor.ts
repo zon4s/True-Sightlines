@@ -11,11 +11,12 @@ import {
   readOpenings,
 } from "../../../types/Opening";
 import { PathHelpers } from "../../util/PathHelpers";
-import { transformPoint } from "../../util/math";
+import { computeWorldStrokeWidth, transformPoint } from "../../util/math";
 import { AABB, canonicalizeUpNormal } from "../../util/Geometry";
 import { OpeningComponent } from "../../util/WallHelpers";
 
-function getGeometrySignature(drawing: Drawing): string {
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+export function getGeometrySignature(drawing: Drawing): string {
   const base = `${drawing.position.x},${drawing.position.y},${drawing.rotation},${drawing.scale.x},${drawing.scale.y},${drawing.style.strokeWidth}`;
   if ("width" in drawing && "height" in drawing) {
     return `${base}|${drawing.shapeType},${drawing.width},${drawing.height}`;
@@ -24,7 +25,10 @@ function getGeometrySignature(drawing: Drawing): string {
     return `${base}|cmds:${drawing.commands.length}:${JSON.stringify(drawing.commands)}`;
   }
   if ("points" in drawing) {
-    return `${base}|pts:${drawing.points.length}:${drawing.style.tension}`;
+    const closedFlag =
+      drawing.style.fillOpacity > 0 || Boolean(drawing.style.closed) ? 1 : 0;
+    const pts = drawing.points.map((p) => `${p.x},${p.y}`).join(";");
+    return `${base}|pts:${drawing.points.length}:${drawing.style.tension}:${closedFlag}:${pts}`;
   }
   if ("startPosition" in drawing && "endPosition" in drawing) {
     return `${base}|line:${drawing.startPosition.x},${drawing.startPosition.y},${drawing.endPosition.x},${drawing.endPosition.y}`;
@@ -235,7 +239,9 @@ export class OpeningActor extends Actor {
 
     let worldCenter: Vector2 | null = null;
     let worldNormal: Vector2 | null = null;
+    let localNormal: Vector2 | undefined;
     if (centerInfo) {
+      localNormal = { x: -centerInfo.tangent.y, y: centerInfo.tangent.x };
       worldCenter = transformPoint(transform, centerInfo.center);
       const localPlusTangent = Math2.add(centerInfo.center, centerInfo.tangent);
       const worldPlusTangent = transformPoint(transform, localPlusTangent);
@@ -248,6 +254,12 @@ export class OpeningActor extends Actor {
         worldNormal = { x: 0, y: -1 };
       }
     }
+
+    const worldStrokeWidth = computeWorldStrokeWidth(
+      transform,
+      drawing.style.strokeWidth,
+      localNormal
+    );
 
     segment.stroke({
       width: drawing.style.strokeWidth + 20,
@@ -269,7 +281,7 @@ export class OpeningActor extends Actor {
       worldCenter,
       worldNormal,
       worldEndpoints,
-      wallStrokeWidth: drawing.style.strokeWidth,
+      wallStrokeWidth: worldStrokeWidth,
     };
   }
 }

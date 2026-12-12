@@ -12,6 +12,7 @@ import {
   PathCommand,
   Vector2,
 } from "@owlbear-rodeo/sdk";
+import { Path as SkPath } from "canvaskit-wasm";
 import { Actor } from "../Actor";
 import { Reconciler } from "../Reconciler";
 import { PathHelpers } from "../../util/PathHelpers";
@@ -23,6 +24,7 @@ import {
   getOpeningBillboardImage,
   getOpeningStrokeColor,
 } from "../../util/openingVisuals";
+import { getGeometrySignature } from "./OpeningActor";
 
 export interface OpeningOverlayComponent {
   id: string;
@@ -36,15 +38,27 @@ export interface OpeningOverlayComponent {
   lastCommandsKey: string;
 }
 
+function sameOverlayMarkers(a: Opening, b: Opening): boolean {
+  return (
+    a.start.index === b.start.index &&
+    a.start.distance === b.start.distance &&
+    a.end.index === b.end.index &&
+    a.end.distance === b.end.distance
+  );
+}
+
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export class OpeningOverlayActor extends Actor {
-  private openings: OpeningOverlayComponent[] = [];
+  private openingsById: Map<string, OpeningOverlayComponent> = new Map();
+  private geometrySignature = "";
 
   constructor(reconciler: Reconciler, parent: Item) {
     super(reconciler);
     if (isDrawing(parent)) {
+      this.geometrySignature = getGeometrySignature(parent);
       const items = this.drawingToOpeningItems(parent);
-      this.openings.push(
-        ...items.map((item) => ({
+      for (const item of items) {
+        this.openingsById.set(item.base.id, {
           id: item.base.id,
           base: item.base,
           billboard: item.billboard.id,
@@ -54,123 +68,173 @@ export class OpeningOverlayActor extends Actor {
           lastStrokeWidth: parent.style.strokeWidth,
           lastCenter: item.billboard.position,
           lastCommandsKey: JSON.stringify(item.path.commands),
-        }))
-      );
-      this.reconciler.patcher.addItems(
-        ...items.flatMap((entry) => [entry.billboard, entry.path])
-      );
+        });
+      }
+      if (items.length > 0) {
+        this.reconciler.patcher.addItems(
+          ...items.flatMap((entry) => [entry.billboard, entry.path])
+        );
+      }
     }
   }
 
   delete(): void {
-    this.reconciler.patcher.deleteItems(
-      ...this.openings.flatMap((entry) => [entry.billboard, entry.path])
-    );
+    if (this.openingsById.size === 0) {
+      return;
+    }
+    const ids = [...this.openingsById.values()].flatMap((entry) => [
+      entry.billboard,
+      entry.path,
+    ]);
+    this.openingsById.clear();
+    this.reconciler.patcher.deleteItems(...ids);
   }
 
   update(parent: Item): void {
     if (!isDrawing(parent)) {
       return;
     }
-    const prev = this.openings;
-    const next = readOpenings(parent.metadata);
-    const existingCount = Math.min(prev.length, next.length);
+    const nextSignature = getGeometrySignature(parent);
+    const geometryChanged = nextSignature !== this.geometrySignature;
+    this.geometrySignature = nextSignature;
 
-    if (prev.length < next.length) {
-      for (let i = prev.length; i < next.length; i++) {
-        const opening = next[i];
-        const items = this.openingToItems(parent, opening);
-        if (items) {
-          prev.push({
-            id: opening.id,
-            base: opening,
-            billboard: items.billboard.id,
-            path: items.path.id,
-            lastImageUrl: items.billboard.image.url,
-            lastStrokeColor: items.path.style.strokeColor,
-            lastStrokeWidth: parent.style.strokeWidth,
-            lastCenter: items.billboard.position,
-            lastCommandsKey: JSON.stringify(items.path.commands),
-          });
-          this.reconciler.patcher.addItems(items.billboard, items.path);
-        }
+    const nextOpenings = readOpenings(parent.metadata);
+    const nextIds = new Set(nextOpenings.map((o) => o.id));
+    const toDelete: string[] = [];
+    for (const [id, entry] of this.openingsById.entries()) {
+      if (!nextIds.has(id)) {
+        toDelete.push(entry.billboard, entry.path);
+        this.openingsById.delete(id);
       }
-    } else if (prev.length > next.length) {
-      const numRemoved = prev.length - next.length;
-      const toDelete = prev.splice(prev.length - numRemoved, numRemoved);
-      this.reconciler.patcher.deleteItems(
-        ...toDelete.flatMap((entry) => [entry.billboard, entry.path])
-      );
+    }
+    if (toDelete.length > 0) {
+      this.reconciler.patcher.deleteItems(...toDelete);
     }
 
-    for (let i = 0; i < existingCount; i++) {
-      const entry = prev[i];
-      const nextOpening = next[i];
-      const prevId = entry.id;
-      entry.id = nextOpening.id;
-      entry.base = nextOpening;
-
-      const values = this.getOpeningCenterAndCommands(parent, nextOpening);
-      if (!values) {
-        continue;
+    let baseSkPath: SkPath | null = null;
+    const ensureBaseSkPath = (): SkPath | null => {
+      if (!baseSkPath) {
+        baseSkPath = PathHelpers.drawingToSkPath(
+          parent,
+          this.reconciler.CanvasKit
+        );
       }
+      return baseSkPath;
+    };
 
-      const [center, commands] = values;
-      const image = getOpeningBillboardImage(nextOpening, "GM");
-      const strokeColor = getOpeningStrokeColor(nextOpening);
-      const commandsKey = JSON.stringify(commands);
-      const idChanged = prevId !== nextOpening.id;
-      const centerChanged =
-        entry.lastCenter.x !== center.x || entry.lastCenter.y !== center.y;
-      const imageChanged = entry.lastImageUrl !== image.url;
-      const pathChanged =
-        idChanged ||
-        entry.lastCommandsKey !== commandsKey ||
-        entry.lastStrokeColor !== strokeColor ||
-        entry.lastStrokeWidth !== parent.style.strokeWidth;
+    try {
+      for (const nextOpening of nextOpenings) {
+        const existing = this.openingsById.get(nextOpening.id);
+        if (!existing) {
+          const skPath = ensureBaseSkPath();
+          if (!skPath) {
+            continue;
+          }
+          const built = this.openingToItemsWithPath(
+            parent,
+            skPath,
+            nextOpening
+          );
+          if (!built) {
+            continue;
+          }
+          this.openingsById.set(nextOpening.id, {
+            id: nextOpening.id,
+            base: nextOpening,
+            billboard: built.billboard.id,
+            path: built.path.id,
+            lastImageUrl: built.billboard.image.url,
+            lastStrokeColor: built.path.style.strokeColor,
+            lastStrokeWidth: parent.style.strokeWidth,
+            lastCenter: built.billboard.position,
+            lastCommandsKey: JSON.stringify(built.path.commands),
+          });
+          this.reconciler.patcher.addItems(built.billboard, built.path);
+          continue;
+        }
 
-      if (!idChanged && !centerChanged && !imageChanged && !pathChanged) {
-        continue;
+        const markersChanged = !sameOverlayMarkers(existing.base, nextOpening);
+        existing.base = nextOpening;
+
+        let center = existing.lastCenter;
+        let commands: PathCommand[] | null = null;
+        let commandsKey = existing.lastCommandsKey;
+        if (geometryChanged || markersChanged) {
+          const skPath = ensureBaseSkPath();
+          const values = skPath
+            ? this.getOpeningCenterAndCommandsWithPath(
+                parent,
+                skPath,
+                nextOpening
+              )
+            : null;
+          if (values) {
+            center = values[0];
+            commands = values[1];
+            commandsKey = JSON.stringify(commands);
+          }
+        }
+
+        const image = getOpeningBillboardImage(nextOpening, "GM");
+        const strokeColor = getOpeningStrokeColor(nextOpening);
+        const centerChanged =
+          existing.lastCenter.x !== center.x ||
+          existing.lastCenter.y !== center.y;
+        const imageChanged = existing.lastImageUrl !== image.url;
+        const commandsChanged = existing.lastCommandsKey !== commandsKey;
+        const pathStyleChanged =
+          existing.lastStrokeColor !== strokeColor ||
+          existing.lastStrokeWidth !== parent.style.strokeWidth;
+        const pathChanged =
+          geometryChanged || commandsChanged || pathStyleChanged;
+
+        if (!centerChanged && !imageChanged && !pathChanged) {
+          continue;
+        }
+
+        existing.lastCenter = center;
+        existing.lastImageUrl = image.url;
+        existing.lastStrokeColor = strokeColor;
+        existing.lastStrokeWidth = parent.style.strokeWidth;
+        existing.lastCommandsKey = commandsKey;
+
+        if (centerChanged || imageChanged) {
+          this.reconciler.patcher.updateItems([
+            existing.billboard,
+            (item) => {
+              if (centerChanged) {
+                item.position = center;
+              }
+              if (isBillboard(item) && item.image.url !== image.url) {
+                item.image.url = image.url;
+              }
+            },
+          ]);
+        }
+
+        if (pathChanged) {
+          this.reconciler.patcher.updateItems([
+            existing.path,
+            (item) => {
+              if (geometryChanged) {
+                item.position = parent.position;
+                item.rotation = parent.rotation;
+                item.scale = parent.scale;
+              }
+              if (isPath(item)) {
+                if (commands) {
+                  item.commands = commands;
+                }
+                item.style.strokeColor = strokeColor;
+                item.style.strokeWidth = parent.style.strokeWidth;
+              }
+            },
+          ]);
+        }
       }
-
-      const metadata = this.buildMetadata(parent.id, nextOpening);
-      entry.lastCenter = center;
-      entry.lastImageUrl = image.url;
-      entry.lastStrokeColor = strokeColor;
-      entry.lastStrokeWidth = parent.style.strokeWidth;
-      entry.lastCommandsKey = commandsKey;
-
-      if (idChanged || centerChanged || imageChanged) {
-        this.reconciler.patcher.updateItems([
-          entry.billboard,
-          (item) => {
-            if (centerChanged) {
-              item.position = center;
-            }
-            if (idChanged) {
-              item.metadata = metadata;
-            }
-            if (isBillboard(item) && item.image.url !== image.url) {
-              item.image.url = image.url;
-            }
-          },
-        ]);
-      }
-
-      if (pathChanged) {
-        this.reconciler.patcher.updateItems([
-          entry.path,
-          (item) => {
-            if (idChanged) {
-              item.metadata = metadata;
-            }
-            if (isPath(item)) {
-              item.commands = commands;
-              item.style.strokeColor = strokeColor;
-              item.style.strokeWidth = parent.style.strokeWidth;
-            }
-          },
-        ]);
+    } finally {
+      if (baseSkPath) {
+        (baseSkPath as SkPath).delete();
       }
     }
   }
@@ -188,22 +252,41 @@ export class OpeningOverlayActor extends Actor {
     billboard: Billboard;
     path: Path;
   }[] {
-    const items: { base: Opening; billboard: Billboard; path: Path }[] = [];
     const openings = readOpenings(drawing.metadata);
-    for (const opening of openings) {
-      const built = this.openingToItems(drawing, opening);
-      if (built) {
-        items.push(built);
+    if (openings.length === 0) {
+      return [];
+    }
+    const baseSkPath = PathHelpers.drawingToSkPath(
+      drawing,
+      this.reconciler.CanvasKit
+    );
+    if (!baseSkPath) {
+      return [];
+    }
+    const items: { base: Opening; billboard: Billboard; path: Path }[] = [];
+    try {
+      for (const opening of openings) {
+        const built = this.openingToItemsWithPath(drawing, baseSkPath, opening);
+        if (built) {
+          items.push(built);
+        }
       }
+    } finally {
+      baseSkPath.delete();
     }
     return items;
   }
 
-  private openingToItems(
+  private openingToItemsWithPath(
     drawing: Drawing,
+    baseSkPath: SkPath,
     opening: Opening
   ): { base: Opening; billboard: Billboard; path: Path } | null {
-    const values = this.getOpeningCenterAndCommands(drawing, opening);
+    const values = this.getOpeningCenterAndCommandsWithPath(
+      drawing,
+      baseSkPath,
+      opening
+    );
     if (!values) {
       return null;
     }
@@ -215,24 +298,17 @@ export class OpeningOverlayActor extends Actor {
     };
   }
 
-  private getOpeningCenterAndCommands(
+  private getOpeningCenterAndCommandsWithPath(
     drawing: Drawing,
+    baseSkPath: SkPath,
     opening: Opening
   ): [Vector2, PathCommand[]] | null {
-    const baseSkPath = PathHelpers.drawingToSkPath(
-      drawing,
-      this.reconciler.CanvasKit
-    );
-    if (!baseSkPath) {
-      return null;
-    }
     const segment = PathHelpers.getSkPathBetween(
       this.reconciler.CanvasKit,
       baseSkPath,
       opening.start,
       opening.end
     );
-    baseSkPath.delete();
     if (!segment) {
       return null;
     }

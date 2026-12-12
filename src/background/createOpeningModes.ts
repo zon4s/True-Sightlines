@@ -14,11 +14,12 @@ import { CanvasKit, Path as SkPath } from "canvaskit-wasm";
 import { t } from "../i18n/translations";
 import { Drawing, isDrawing } from "../types/Drawing";
 import {
-  applyOpeningAction,
   createOpening,
+  hasOverlappingOpening,
   isWindowKind,
   OpeningKind,
   readOpenings,
+  updateWallOpeningMetadata,
 } from "../types/Opening";
 import {
   GmControlsSettings,
@@ -43,18 +44,31 @@ export interface OpeningModesOptions {
   getLanguage: () => Language;
 }
 
-let startId: string | null = null;
-let endId: string | null = null;
-let subpathId: string | null = null;
-let target: { id: string; skPath: SkPath; item: Drawing } | null = null;
-let startHit: OpeningIntersection | null = null;
-let endHit: OpeningIntersection | null = null;
+export interface OpeningModesController {
+  dispose: () => Promise<void>;
+}
 
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export async function createOpeningModes(
   CanvasKit: CanvasKit,
   options: OpeningModesOptions
-): Promise<void> {
+): Promise<OpeningModesController> {
   const { getGmControls, getLanguage } = options;
+
+  let startId: string | null = null;
+  let endId: string | null = null;
+  let subpathId: string | null = null;
+  let target: { id: string; skPath: SkPath; item: Drawing } | null = null;
+  let startHit: OpeningIntersection | null = null;
+  let endHit: OpeningIntersection | null = null;
+  let lastStartPos: Vector2 | null = null;
+  let lastEndPos: Vector2 | null = null;
+
+  let moveInFlight = false;
+  let queuedMoveEvent: ToolEvent | null = null;
+  let dragMoveInFlight = false;
+  let queuedDragMoveEvent: ToolEvent | null = null;
+  let disposed = false;
 
   function getIntersection(
     pointerPosition: Vector2
@@ -101,6 +115,9 @@ export async function createOpeningModes(
   }
 
   async function createOrUpdateStart(event: ToolEvent): Promise<void> {
+    if (disposed) {
+      return;
+    }
     if (
       event.target &&
       event.target.layer === "FOG" &&
@@ -121,6 +138,9 @@ export async function createOpeningModes(
       const snappedPos = await OBR.scene.grid.snapPosition(
         event.pointerPosition
       );
+      if (disposed) {
+        return;
+      }
       const hit = getIntersection(snappedPos);
       if (!hit) {
         return;
@@ -128,34 +148,119 @@ export async function createOpeningModes(
 
       if (hit.distance > MIN_INTERSECTION_DISTANCE) {
         if (startId) {
-          await OBR.scene.local.deleteItems([startId]);
+          const oldId = startId;
           startId = null;
+          lastStartPos = null;
+          await OBR.scene.local.deleteItems([oldId]);
         }
         return;
       }
 
       if (startId) {
-        await OBR.scene.local.updateItems(
-          [startId],
-          (items) => {
-            for (const item of items) {
-              item.position = hit.world;
-            }
-          },
-          true
-        );
+        if (
+          !lastStartPos ||
+          lastStartPos.x !== hit.world.x ||
+          lastStartPos.y !== hit.world.y
+        ) {
+          lastStartPos = hit.world;
+          await OBR.scene.local.updateItems(
+            [startId],
+            (items) => {
+              for (const item of items) {
+                item.position = hit.world;
+              }
+            },
+            true
+          );
+        }
       } else {
         const start = createControlPoint(hit.world);
         startId = start.id;
+        lastStartPos = hit.world;
         await OBR.scene.local.addItems([start]);
       }
 
       startHit = hit;
     } else if (startId) {
-      await OBR.scene.local.deleteItems([startId]);
+      const oldId = startId;
       startId = null;
+      lastStartPos = null;
       target?.skPath.delete();
       target = null;
+      await OBR.scene.local.deleteItems([oldId]);
+    }
+  }
+
+  async function flushMoveQueue(): Promise<void> {
+    if (moveInFlight) {
+      return;
+    }
+    moveInFlight = true;
+    try {
+      while (queuedMoveEvent && !disposed && !endId) {
+        const nextEvent = queuedMoveEvent;
+        queuedMoveEvent = null;
+        await createOrUpdateStart(nextEvent);
+      }
+    } finally {
+      moveInFlight = false;
+    }
+  }
+
+  async function flushDragMoveQueue(): Promise<void> {
+    if (dragMoveInFlight) {
+      return;
+    }
+    dragMoveInFlight = true;
+    try {
+      while (
+        queuedDragMoveEvent &&
+        !disposed &&
+        endId &&
+        target &&
+        startHit &&
+        subpathId
+      ) {
+        const nextEvent = queuedDragMoveEvent;
+        queuedDragMoveEvent = null;
+        const snappedPos = await OBR.scene.grid.snapPosition(
+          nextEvent.pointerPosition
+        );
+        if (disposed || !endId || !target || !startHit || !subpathId) {
+          break;
+        }
+        const hit = getIntersection(snappedPos);
+        if (!hit || hit.contour.index !== startHit.contour.index) {
+          continue;
+        }
+        endHit = hit;
+        if (
+          lastEndPos &&
+          lastEndPos.x === hit.world.x &&
+          lastEndPos.y === hit.world.y
+        ) {
+          continue;
+        }
+        lastEndPos = hit.world;
+
+        await OBR.scene.local.updateItems([endId, subpathId], (items) => {
+          for (const item of items) {
+            if (item.id === endId) {
+              item.position = hit.world;
+            } else if (
+              item.id === subpathId &&
+              isPath(item) &&
+              target &&
+              startHit &&
+              endHit
+            ) {
+              updateSubpathCommands(item, target.skPath, startHit, endHit);
+            }
+          }
+        });
+      }
+    } finally {
+      dragMoveInFlight = false;
     }
   }
 
@@ -223,25 +328,13 @@ export async function createOpeningModes(
     parent: Item,
     openingId: string
   ): Promise<void> {
-    await OBR.scene.items.updateItems([parent.id], (items) => {
-      const item = items[0];
-      if (!item) {
-        return;
-      }
-      const openings = readOpenings(item.metadata);
-      const index = openings.findIndex((o) => o.id === openingId);
-      if (index < 0) {
-        return;
-      }
-      const action = isWindowKind(openings[index].kind)
-        ? "toggle-sight"
-        : "toggle-open";
-      const result = applyOpeningAction(openings[index], action, "GM");
-      if (result.changed) {
-        openings[index] = result.opening;
-        item.metadata[getPluginId("openings")] = openings;
-      }
-    });
+    const openings = readOpenings(parent.metadata);
+    const match = openings.find((o) => o.id === openingId);
+    if (!match) {
+      return;
+    }
+    const action = isWindowKind(match.kind) ? "toggle-sight" : "toggle-open";
+    await updateWallOpeningMetadata(parent.id, openingId, action, "GM");
   }
 
   async function deleteOpening(
@@ -262,6 +355,10 @@ export async function createOpeningModes(
   }
 
   async function clearControls(): Promise<void> {
+    queuedMoveEvent = null;
+    queuedDragMoveEvent = null;
+    lastStartPos = null;
+    lastEndPos = null;
     const toDelete: string[] = [];
     if (endId) toDelete.push(endId);
     if (subpathId) toDelete.push(subpathId);
@@ -269,6 +366,8 @@ export async function createOpeningModes(
     endId = null;
     subpathId = null;
     startId = null;
+    startHit = null;
+    endHit = null;
     target?.skPath.delete();
     target = null;
     if (toDelete.length > 0) {
@@ -375,14 +474,16 @@ export async function createOpeningModes(
           await deleteOpening(openingRef.parent, openingRef.openingId);
         }
       },
-      async onToolMove(_, event) {
-        if (!endId) {
-          await createOrUpdateStart(event);
+      onToolMove(_, event) {
+        if (!endId && !disposed) {
+          queuedMoveEvent = event;
+          void flushMoveQueue();
         }
       },
       async onToolDragStart(_, event) {
+        queuedMoveEvent = null;
         await createOrUpdateStart(event);
-        if (!startId || !target) {
+        if (!startId || !target || disposed) {
           return;
         }
         const snappedPos = await OBR.scene.grid.snapPosition(
@@ -393,61 +494,56 @@ export async function createOpeningModes(
           return;
         }
         endHit = hit;
+        lastEndPos = hit.world;
         const end = createControlPoint(hit.world);
         endId = end.id;
         const subpath = createSubpath(target.item);
         subpathId = subpath.id;
         await OBR.scene.local.addItems([end, subpath]);
       },
-      async onToolDragMove(_, event) {
-        if (!endId || !target || !startHit || !subpathId) {
-          return;
+      onToolDragMove(_, event) {
+        if (endId && target && startHit && subpathId && !disposed) {
+          queuedDragMoveEvent = event;
+          void flushDragMoveQueue();
         }
-        const snappedPos = await OBR.scene.grid.snapPosition(
-          event.pointerPosition
-        );
-        const hit = getIntersection(snappedPos);
-        if (!hit || hit.contour.index !== startHit.contour.index) {
-          return;
-        }
-        endHit = hit;
-
-        await OBR.scene.local.updateItems([endId, subpathId], (items) => {
-          for (const item of items) {
-            if (item.id === endId) {
-              item.position = hit.world;
-            } else if (
-              item.id === subpathId &&
-              isPath(item) &&
-              target &&
-              startHit &&
-              endHit
-            ) {
-              updateSubpathCommands(item, target.skPath, startHit, endHit);
-            }
-          }
-        });
       },
       async onToolDragEnd() {
+        queuedDragMoveEvent = null;
         if (
           target &&
           startHit &&
           endHit &&
           Math.abs(startHit.contour.distance - endHit.contour.distance) >= 2
         ) {
-          const newOpening = createOpening(
-            spec.kind,
-            startHit.contour,
-            endHit.contour
-          );
+          let overlapped = false;
           await OBR.scene.items.updateItems([target.item.id], (items) => {
             const item = items[0];
-            if (item) {
-              const openings = readOpenings(item.metadata);
-              openings.push(newOpening);
-              item.metadata[getPluginId("openings")] = openings;
+            if (!item) {
+              return;
             }
+            const openings = readOpenings(item.metadata);
+            if (
+              hasOverlappingOpening(
+                openings,
+                startHit!.contour.index,
+                startHit!.contour.distance,
+                endHit!.contour.distance
+              )
+            ) {
+              overlapped = true;
+              return;
+            }
+            openings.push(
+              createOpening(spec.kind, startHit!.contour, endHit!.contour)
+            );
+            item.metadata[getPluginId("openings")] = openings;
           });
+          if (overlapped) {
+            void OBR.notification.show(
+              t(getLanguage(), "openingOverlapError"),
+              "WARNING"
+            );
+          }
         }
         await clearControls();
       },
@@ -483,4 +579,11 @@ export async function createOpeningModes(
       ],
     });
   }
+
+  return {
+    dispose: async () => {
+      disposed = true;
+      await clearControls();
+    },
+  };
 }

@@ -8,21 +8,16 @@ export interface TranslationDictionary {
   quickInteract: string;
   addLight: string;
   lightSettings: string;
-  state: string;
-  sight: string;
-  passage: string;
-  open: string;
-  closed: string;
   sightOpen: string;
   sightClosed: string;
   passageOpen: string;
   passageBlocked: string;
+  open: string;
+  closed: string;
   direction: string;
   directionBoth: string;
   directionUp: string;
   directionDown: string;
-  passable: string;
-  blocked: string;
   locked: string;
   unlocked: string;
   secret: string;
@@ -45,7 +40,6 @@ export interface TranslationDictionary {
   interactionDistance: string;
   limitInteractionDistance: string;
   distanceFt: string;
-  unlimited: string;
   bulkActions: string;
   bulkScopeAll: string;
   bulkScopeLocked: string;
@@ -71,6 +65,10 @@ export interface TranslationDictionary {
   bindingAltClick: string;
   resetDefaults: string;
   tooFar: string;
+  tooFarWithLimit: string;
+  hotkeyConflictWarning: string;
+  openingOverlapError: string;
+  gmOnly: string;
 }
 
 const EN: TranslationDictionary = {
@@ -80,9 +78,6 @@ const EN: TranslationDictionary = {
   quickInteract: "Quick Interact",
   addLight: "Add Light",
   lightSettings: "Light Settings",
-  state: "State",
-  sight: "Sight",
-  passage: "Passage",
   open: "Open",
   closed: "Closed",
   sightOpen: "Sight Open",
@@ -93,8 +88,6 @@ const EN: TranslationDictionary = {
   directionBoth: "Both",
   directionUp: "Up",
   directionDown: "Down",
-  passable: "Passable",
-  blocked: "Blocked",
   locked: "Locked",
   unlocked: "Unlocked",
   secret: "Secret",
@@ -118,7 +111,6 @@ const EN: TranslationDictionary = {
   interactionDistance: "Interaction Distance",
   limitInteractionDistance: "Limit Distance",
   distanceFt: "Distance",
-  unlimited: "Unlimited",
   bulkActions: "Bulk Actions",
   bulkScopeAll: "All",
   bulkScopeLocked: "Locked",
@@ -144,6 +136,10 @@ const EN: TranslationDictionary = {
   bindingAltClick: "Alt + Click",
   resetDefaults: "Reset Defaults",
   tooFar: "Too Far",
+  tooFarWithLimit: "Too far (max {distance} {unit})",
+  hotkeyConflictWarning: "Warning: duplicate hotkey or click bindings detected",
+  openingOverlapError: "Cannot overlap an existing opening",
+  gmOnly: "GM permissions required",
 };
 
 const RU: TranslationDictionary = {
@@ -153,9 +149,6 @@ const RU: TranslationDictionary = {
   quickInteract: "Быстрое действие",
   addLight: "Добавить свет",
   lightSettings: "Настройки света",
-  state: "Состояние",
-  sight: "Обзор",
-  passage: "Проход",
   open: "Открыто",
   closed: "Закрыто",
   sightOpen: "Обзор открыт",
@@ -166,8 +159,6 @@ const RU: TranslationDictionary = {
   directionBoth: "Обе",
   directionUp: "Вверх",
   directionDown: "Вниз",
-  passable: "Свободен",
-  blocked: "Закрыт",
   locked: "Заперто",
   unlocked: "Не заперто",
   secret: "Скрыто",
@@ -191,7 +182,6 @@ const RU: TranslationDictionary = {
   interactionDistance: "Дистанция открытия",
   limitInteractionDistance: "Ограничить дистанцию",
   distanceFt: "Дистанция",
-  unlimited: "Без ограничений",
   bulkActions: "Массовое управление",
   bulkScopeAll: "Все",
   bulkScopeLocked: "Запертые",
@@ -217,6 +207,11 @@ const RU: TranslationDictionary = {
   bindingAltClick: "Alt + Клик",
   resetDefaults: "Сбросить настройки",
   tooFar: "Слишком далеко",
+  tooFarWithLimit: "Слишком далеко (макс. {distance} {unit})",
+  hotkeyConflictWarning:
+    "Внимание: обнаружены совпадающие привязки клавиш или кликов",
+  openingOverlapError: "Нельзя разместить проём поверх существующего",
+  gmOnly: "Требуются права мастера (GM)",
 };
 
 const DICTIONARIES: Record<Language, TranslationDictionary> = {
@@ -233,7 +228,7 @@ export function t(
   let text = dict[key] ?? EN[key];
   if (params) {
     for (const [paramKey, paramValue] of Object.entries(params)) {
-      text = text.replace(`{${paramKey}}`, String(paramValue));
+      text = text.split(`{${paramKey}}`).join(String(paramValue));
     }
   }
   return text;

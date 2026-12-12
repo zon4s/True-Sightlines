@@ -1,9 +1,6 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import OBR, { isWall, Item, Vector2 } from "@owlbear-rodeo/sdk";
-import { LightConfig } from "../../types/LightConfig";
 import { isOpeningPassable } from "../../types/Opening";
-import { getMetadata } from "../../util/getMetadata";
-import { getPluginId } from "../../util/getPluginId";
 import { Reconciler } from "../reconcile/Reconciler";
 import { OpeningReactor } from "../reconcile/reactors/OpeningReactor";
 import { WallReactor } from "../reconcile/reactors/WallReactor";
@@ -12,13 +9,27 @@ import {
   isMovementBlocked,
   Segment2D,
   shouldBlockOneWayForPoint,
+  SpatialSegmentIndex,
 } from "../util/Geometry";
+import { resolvePlayerTokens } from "../util/playerTokens";
 
 const REVERT_MATCH_EPSILON = 1.5;
 const REVERT_EXPIRY_MS = 1500;
 
 function isTokenLayer(layer: Item["layer"]): boolean {
   return layer === "CHARACTER" || layer === "MOUNT";
+}
+
+function sameIdArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export class MovementController {
@@ -66,7 +77,11 @@ export class MovementController {
       }
     });
     this.unsubscribePlayer = OBR.player.onChange((player) => {
-      this.selectedIds = player.selection ?? [];
+      const nextSel = player.selection ?? [];
+      if (sameIdArray(this.selectedIds, nextSel)) {
+        return;
+      }
+      this.selectedIds = nextSel;
       void this.syncOneWayWallBlocking();
     });
 
@@ -74,10 +89,20 @@ export class MovementController {
     this.seedPositions(initialItems);
     void this.syncOneWayWallBlocking();
 
-    this.unsubscribeReconcile = this.reconciler.onAfterReconcile((items) => {
-      this.handleItems(items);
-      void this.syncOneWayWallBlocking();
-    });
+    this.unsubscribeReconcile = this.reconciler.onAfterReconcile(
+      (items, summary) => {
+        if (
+          !summary.tokensChanged &&
+          !summary.wallsChanged &&
+          !summary.openingsChanged &&
+          !summary.sceneReset
+        ) {
+          return;
+        }
+        this.handleItems(items);
+        void this.syncOneWayWallBlocking();
+      }
+    );
   }
 
   stop(): void {
@@ -121,47 +146,6 @@ export class MovementController {
     }
   }
 
-  private getReferenceTokenPositions(items: Item[]): Vector2[] {
-    const playerId = this.playerId ?? (OBR.player.id || null);
-    const selectedSet =
-      this.selectedIds.length > 0 ? new Set(this.selectedIds) : null;
-    const selected: Vector2[] = [];
-    const owned: Vector2[] = [];
-    const primaryLit: Vector2[] = [];
-    const secondaryLit: Vector2[] = [];
-
-    for (const item of items) {
-      if (!item.visible || !isTokenLayer(item.layer)) {
-        continue;
-      }
-      if (selectedSet?.has(item.id)) {
-        selected.push(item.position);
-      }
-      if (playerId && item.createdUserId === playerId) {
-        owned.push(item.position);
-      } else if (getPluginId("light") in item.metadata) {
-        const lightConfig = getMetadata<LightConfig>(
-          item.metadata,
-          getPluginId("light"),
-          {}
-        );
-        if (lightConfig.lightType === "SECONDARY") {
-          secondaryLit.push(item.position);
-        } else {
-          primaryLit.push(item.position);
-        }
-      }
-    }
-
-    if (selected.length > 0) {
-      return selected;
-    }
-    if (owned.length > 0) {
-      return owned;
-    }
-    return primaryLit.length > 0 ? primaryLit : secondaryLit;
-  }
-
   private async syncOneWayWallBlocking(): Promise<void> {
     const gen = ++this.syncGeneration;
     await this.reconciler.patcher.whenSubmitted();
@@ -179,7 +163,12 @@ export class MovementController {
       return;
     }
 
-    const refPositions = this.getReferenceTokenPositions(items);
+    const refPositions = resolvePlayerTokens(
+      items,
+      this.playerId ?? (OBR.player.id || null),
+      this.selectedIds,
+      150
+    ).map((t) => t.position);
     const changes = new Map<string, boolean>();
 
     for (const handle of handles) {
@@ -233,6 +222,7 @@ export class MovementController {
     }
   }
 
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   private handleItems(items: Item[]): void {
     if (!this.active) {
       return;
@@ -252,7 +242,8 @@ export class MovementController {
 
     const now = Date.now();
     const seenIds = new Set<string>();
-    const barriers = this.wallReactor.getMovementSegments();
+    const fullBarriers = this.wallReactor.getFullBarrierSegments();
+    const fullBarrierIndex = this.wallReactor.getFullBarrierIndex();
     const reverts: { id: string; position: Vector2 }[] = [];
 
     for (const item of items) {
@@ -278,8 +269,18 @@ export class MovementController {
       if (
         prevPos &&
         item.lastModifiedUserId === playerId &&
-        isMovementBlocked(prevPos, item.position, barriers) &&
-        !this.canBypassBlockedMove(prevPos, item.position, barriers)
+        isMovementBlocked(
+          prevPos,
+          item.position,
+          fullBarriers,
+          fullBarrierIndex
+        ) &&
+        !this.canBypassBlockedMove(
+          prevPos,
+          item.position,
+          fullBarriers,
+          fullBarrierIndex
+        )
       ) {
         this.inFlightReverts.set(item.id, now + REVERT_EXPIRY_MS);
         reverts.push({ id: item.id, position: { ...prevPos } });
@@ -308,16 +309,14 @@ export class MovementController {
     }
   }
 
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   private canBypassBlockedMove(
     from: Vector2,
     to: Vector2,
-    openingBarriers: Segment2D[]
+    fullBarriers: Segment2D[],
+    fullBarrierIndex: SpatialSegmentIndex
   ): boolean {
-    const fullBarriers = [
-      ...this.wallReactor.getSolidWallSegments(),
-      ...openingBarriers,
-    ];
-    const waypoints: Vector2[] = [];
+    const waypoints: Vector2[] = [...this.wallReactor.getCornerWaypoints()];
     for (const comp of this.openingReactor.getOpenings()) {
       if (
         !isOpeningPassable(comp.base) ||
@@ -341,6 +340,13 @@ export class MovementController {
     if (waypoints.length === 0) {
       return false;
     }
-    return hasReachableBypassPath(from, to, fullBarriers, waypoints);
+    return hasReachableBypassPath(
+      from,
+      to,
+      fullBarriers,
+      waypoints,
+      180,
+      fullBarrierIndex
+    );
   }
 }

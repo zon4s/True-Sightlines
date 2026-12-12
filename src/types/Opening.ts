@@ -1,5 +1,5 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-import { Metadata } from "@owlbear-rodeo/sdk";
+import OBR, { Metadata } from "@owlbear-rodeo/sdk";
 import { getPluginId, LEGACY_DYNAMIC_FOG_DOORS_KEY } from "../util/getPluginId";
 
 export interface ContourMarker {
@@ -333,4 +333,79 @@ export function applyBulkOpeningState(
   });
 
   return { openings: next, changed };
+}
+
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+export function intervalsOverlap(
+  aStart: number,
+  aEnd: number,
+  bStart: number,
+  bEnd: number,
+  minGap = 1
+): boolean {
+  const minA = Math.min(aStart, aEnd);
+  const maxA = Math.max(aStart, aEnd);
+  const minB = Math.min(bStart, bEnd);
+  const maxB = Math.max(bStart, bEnd);
+  return Math.max(minA, minB) < Math.min(maxA, maxB) - minGap;
+}
+
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+export function hasOverlappingOpening(
+  existing: Opening[],
+  contourIndex: number,
+  startDist: number,
+  endDist: number
+): boolean {
+  for (const opening of existing) {
+    if (
+      opening.start.index !== contourIndex ||
+      opening.end.index !== contourIndex
+    ) {
+      continue;
+    }
+    if (
+      intervalsOverlap(
+        opening.start.distance,
+        opening.end.distance,
+        startDist,
+        endDist
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+export async function updateWallOpeningMetadata(
+  wallId: string,
+  openingId: string,
+  action: OpeningAction,
+  actorRole: "GM" | "PLAYER"
+): Promise<boolean> {
+  let didChange = false;
+  await OBR.scene.items.updateItems([wallId], (drafts) => {
+    const target = drafts[0];
+    if (!target) {
+      return;
+    }
+    const nextOpenings = readOpenings(target.metadata);
+    const targetIndex = nextOpenings.findIndex((o) => o.id === openingId);
+    if (targetIndex < 0) {
+      return;
+    }
+    const result = applyOpeningAction(
+      nextOpenings[targetIndex],
+      action,
+      actorRole
+    );
+    if (result.changed) {
+      nextOpenings[targetIndex] = result.opening;
+      target.metadata[getPluginId("openings")] = nextOpenings;
+      didChange = true;
+    }
+  });
+  return didChange;
 }

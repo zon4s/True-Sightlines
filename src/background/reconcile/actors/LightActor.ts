@@ -3,9 +3,7 @@
 import { buildLight, isLight, Item, Light } from "@owlbear-rodeo/sdk";
 import { Actor } from "../Actor";
 import { Reconciler } from "../Reconciler";
-import { LightConfig } from "../../../types/LightConfig";
-import { getMetadata } from "../../../util/getMetadata";
-import { getPluginId } from "../../../util/getPluginId";
+import { LightConfig, parseLightConfig } from "../../../types/LightConfig";
 
 export class LightActor extends Actor {
   private light: string;
@@ -22,11 +20,7 @@ export class LightActor extends Actor {
   }
 
   update(parent: Item): void {
-    const config = getMetadata<LightConfig>(
-      parent.metadata,
-      getPluginId("light"),
-      {}
-    );
+    const config = parseLightConfig(parent.metadata) ?? {};
     this.reconciler.patcher.updateItems([
       this.light,
       (item) => {
@@ -38,11 +32,7 @@ export class LightActor extends Actor {
   }
 
   private parentToLight(parent: Item): Light {
-    const config = getMetadata<LightConfig>(
-      parent.metadata,
-      getPluginId("light"),
-      {}
-    );
+    const config = parseLightConfig(parent.metadata) ?? {};
     const light = buildLight()
       .attachedTo(parent.id)
       .position(parent.position)

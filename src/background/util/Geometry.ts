@@ -26,7 +26,106 @@ export interface LightSource {
   lightType: LightType;
 }
 
+export interface TokenReachProbe {
+  position: Vector2;
+  radiusPx: number;
+}
+
 const EPSILON = 1e-6;
+const DEFAULT_SPATIAL_CELL_SIZE = 256;
+const MAX_CELLS_PER_SEGMENT = 400;
+
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+export class SpatialSegmentIndex {
+  private readonly cellSize: number;
+  private readonly segments: Segment2D[];
+  private readonly buckets: Map<number, number[]> = new Map();
+  private readonly largeIndices: number[] = [];
+  private readonly visitMarks: Uint32Array;
+  private visitStamp = 1;
+
+  constructor(segments: Segment2D[], cellSize = DEFAULT_SPATIAL_CELL_SIZE) {
+    this.segments = segments;
+    this.cellSize = cellSize;
+    this.visitMarks = new Uint32Array(segments.length);
+
+    for (let idx = 0; idx < segments.length; idx++) {
+      const b = segments[idx].bounds;
+      const minCx = Math.floor((b.minX - 1) / cellSize);
+      const maxCx = Math.floor((b.maxX + 1) / cellSize);
+      const minCy = Math.floor((b.minY - 1) / cellSize);
+      const maxCy = Math.floor((b.maxY + 1) / cellSize);
+      const span = (maxCx - minCx + 1) * (maxCy - minCy + 1);
+      if (!Number.isFinite(span) || span > MAX_CELLS_PER_SEGMENT) {
+        this.largeIndices.push(idx);
+        continue;
+      }
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        for (let cy = minCy; cy <= maxCy; cy++) {
+          const key = SpatialSegmentIndex.cellKey(cx, cy);
+          const list = this.buckets.get(key);
+          if (list) {
+            list.push(idx);
+          } else {
+            this.buckets.set(key, [idx]);
+          }
+        }
+      }
+    }
+  }
+
+  private static cellKey(cx: number, cy: number): number {
+    // Pair signed 20-bit cell coordinates into a safe 53-bit integer key.
+    return (cx + 524288) * 1048576 + (cy + 524288);
+  }
+
+  someInBounds(bounds: AABB, predicate: (seg: Segment2D) => boolean): boolean {
+    if (this.segments.length === 0) {
+      return false;
+    }
+
+    let stamp = this.visitStamp++;
+    if (stamp === 0xffffffff) {
+      this.visitMarks.fill(0);
+      this.visitStamp = 2;
+      stamp = 1;
+    }
+
+    for (let i = 0; i < this.largeIndices.length; i++) {
+      const idx = this.largeIndices[i];
+      this.visitMarks[idx] = stamp;
+      if (predicate(this.segments[idx])) {
+        return true;
+      }
+    }
+
+    const minCx = Math.floor((bounds.minX - 1) / this.cellSize);
+    const maxCx = Math.floor((bounds.maxX + 1) / this.cellSize);
+    const minCy = Math.floor((bounds.minY - 1) / this.cellSize);
+    const maxCy = Math.floor((bounds.maxY + 1) / this.cellSize);
+
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const list = this.buckets.get(SpatialSegmentIndex.cellKey(cx, cy));
+        if (!list) {
+          continue;
+        }
+        for (let i = 0; i < list.length; i++) {
+          const idx = list[i];
+          if (this.visitMarks[idx] === stamp) {
+            continue;
+          }
+          this.visitMarks[idx] = stamp;
+          if (predicate(this.segments[idx])) {
+            return true;
+          }
+        }
+      }
+    }
+
+    return false;
+  }
+}
 
 export function segmentBounds(a: Vector2, b: Vector2): AABB {
   return {
@@ -199,10 +298,12 @@ export function shouldBlockOneWayForPoint(
   return side >= 0;
 }
 
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function isMovementBlocked(
   from: Vector2,
   to: Vector2,
-  barriers: Segment2D[]
+  barriers: Segment2D[],
+  spatialIndex?: SpatialSegmentIndex
 ): boolean {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
@@ -211,17 +312,27 @@ export function isMovementBlocked(
   }
 
   const moveBounds = segmentBounds(from, to);
-  for (const barrier of barriers) {
+  const checkSegment = (barrier: Segment2D): boolean => {
     if (!boundsOverlap(moveBounds, barrier.bounds, 1)) {
-      continue;
+      return false;
     }
     if (segmentsIntersect(from, to, barrier.a, barrier.b) !== null) {
       if (barrier.allowedDir) {
         const dot = dx * barrier.allowedDir.x + dy * barrier.allowedDir.y;
         if (dot > EPSILON) {
-          continue;
+          return false;
         }
       }
+      return true;
+    }
+    return false;
+  };
+
+  if (spatialIndex) {
+    return spatialIndex.someInBounds(moveBounds, checkSegment);
+  }
+  for (const barrier of barriers) {
+    if (checkSegment(barrier)) {
       return true;
     }
   }
@@ -259,26 +370,38 @@ export function isPointInLightCone(
 }
 
 // Casts a line-of-sight ray from origin to target against opaque segments
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function hasLineOfSight(
   origin: Vector2,
   target: Vector2,
-  opaqueSegments: Segment2D[]
+  opaqueSegments: Segment2D[],
+  spatialIndex?: SpatialSegmentIndex
 ): boolean {
   const dx = target.x - origin.x;
   const dy = target.y - origin.y;
   const rayBounds = segmentBounds(origin, target);
-  for (const seg of opaqueSegments) {
+  const hitsSegment = (seg: Segment2D): boolean => {
     if (!boundsOverlap(rayBounds, seg.bounds, 1)) {
-      continue;
+      return false;
     }
     const t = segmentsIntersect(origin, target, seg.a, seg.b);
     if (t !== null && t > 1e-4 && t < 1 - 1e-4) {
       if (seg.allowedDir) {
         const dot = dx * seg.allowedDir.x + dy * seg.allowedDir.y;
         if (dot > EPSILON) {
-          continue;
+          return false;
         }
       }
+      return true;
+    }
+    return false;
+  };
+
+  if (spatialIndex) {
+    return !spatialIndex.someInBounds(rayBounds, hitsSegment);
+  }
+  for (const seg of opaqueSegments) {
+    if (hitsSegment(seg)) {
       return false;
     }
   }
@@ -288,7 +411,8 @@ export function hasLineOfSight(
 // Resolves primary lights and secondary lights illuminated by primary lights
 export function getVisibleLights(
   allLights: LightSource[],
-  opaqueSegments: Segment2D[]
+  opaqueSegments: Segment2D[],
+  spatialIndex?: SpatialSegmentIndex
 ): LightSource[] {
   const primary = allLights.filter((l) => l.lightType === "PRIMARY");
   const secondary = allLights.filter((l) => l.lightType === "SECONDARY");
@@ -298,7 +422,7 @@ export function getVisibleLights(
     const litByPrimary = primary.some(
       (prim) =>
         isPointInLightCone(prim, sec.position) &&
-        hasLineOfSight(prim.position, sec.position, opaqueSegments)
+        hasLineOfSight(prim.position, sec.position, opaqueSegments, spatialIndex)
     );
     if (litByPrimary) {
       active.push(sec);
@@ -308,59 +432,116 @@ export function getVisibleLights(
   return active;
 }
 
-// Checks LoS to either side of an opening along its normal to avoid self-occlusion
+// Checks LoS to an opening along its normal while respecting one-way viewing direction
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function isOpeningVisibleToLights(
   openingCenter: Vector2,
   openingNormal: Vector2,
   wallStrokeWidth: number,
   activeLights: LightSource[],
-  opaqueSegments: Segment2D[]
+  opaqueSegments: Segment2D[],
+  allowedDir?: Vector2,
+  spatialIndex?: SpatialSegmentIndex
 ): boolean {
   if (activeLights.length === 0) {
     return false;
   }
 
-  const offset = Math.max(8, wallStrokeWidth * 0.6 + 8);
-  const probeA: Vector2 = {
-    x: openingCenter.x + openingNormal.x * offset,
-    y: openingCenter.y + openingNormal.y * offset,
-  };
-  const probeB: Vector2 = {
-    x: openingCenter.x - openingNormal.x * offset,
-    y: openingCenter.y - openingNormal.y * offset,
+  const offset = Math.max(10, wallStrokeWidth * 0.6 + 8);
+  const innerOffset = wallStrokeWidth * 0.5 + 1;
+
+  const isProbeVisible = (
+    dirX: number,
+    dirY: number,
+    requireEntrySide: boolean
+  ): boolean => {
+    const probe: Vector2 = {
+      x: openingCenter.x + dirX * offset,
+      y: openingCenter.y + dirY * offset,
+    };
+    if (offset > innerOffset + 1) {
+      const wallFace: Vector2 = {
+        x: openingCenter.x + dirX * innerOffset,
+        y: openingCenter.y + dirY * innerOffset,
+      };
+      if (!hasLineOfSight(wallFace, probe, opaqueSegments, spatialIndex)) {
+        return false;
+      }
+    }
+
+    for (const light of activeLights) {
+      if (requireEntrySide && allowedDir) {
+        const toCenterX = openingCenter.x - light.position.x;
+        const toCenterY = openingCenter.y - light.position.y;
+        if (toCenterX * allowedDir.x + toCenterY * allowedDir.y <= EPSILON) {
+          continue;
+        }
+      }
+      if (
+        isPointInLightCone(light, probe) &&
+        hasLineOfSight(light.position, probe, opaqueSegments, spatialIndex)
+      ) {
+        return true;
+      }
+    }
+    return false;
   };
 
-  for (const light of activeLights) {
-    if (
-      isPointInLightCone(light, probeA) &&
-      hasLineOfSight(light.position, probeA, opaqueSegments)
-    ) {
-      return true;
-    }
-    if (
-      isPointInLightCone(light, probeB) &&
-      hasLineOfSight(light.position, probeB, opaqueSegments)
-    ) {
-      return true;
-    }
+  if (allowedDir) {
+    // A one-way opening is only visible from its entry side (-allowedDir looking along +allowedDir).
+    return isProbeVisible(-allowedDir.x, -allowedDir.y, true);
   }
 
-  return false;
+  return (
+    isProbeVisible(openingNormal.x, openingNormal.y, false) ||
+    isProbeVisible(-openingNormal.x, -openingNormal.y, false)
+  );
 }
 
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+export function pointToSegmentDistanceSq(
+  point: Vector2,
+  a: Vector2,
+  b: Vector2
+): number {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq < EPSILON) {
+    const dx = point.x - a.x;
+    const dy = point.y - a.y;
+    return dx * dx + dy * dy;
+  }
+  const t = Math.max(
+    0,
+    Math.min(1, ((point.x - a.x) * abx + (point.y - a.y) * aby) / lenSq)
+  );
+  const projX = a.x + t * abx;
+  const projY = a.y + t * aby;
+  const dx = point.x - projX;
+  const dy = point.y - projY;
+  return dx * dx + dy * dy;
+}
+
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function isWithinInteractionDistance(
-  tokenPositions: Vector2[],
+  tokens: (Vector2 | TokenReachProbe)[],
   targetCenter: Vector2,
-  maxDistancePx: number
+  maxDistancePx: number,
+  targetEndpoints?: [Vector2, Vector2] | null
 ): boolean {
-  if (maxDistancePx <= 0 || tokenPositions.length === 0) {
+  if (maxDistancePx <= 0 || tokens.length === 0) {
     return false;
   }
-  const maxDistSq = maxDistancePx * maxDistancePx;
-  for (const pos of tokenPositions) {
-    const dx = pos.x - targetCenter.x;
-    const dy = pos.y - targetCenter.y;
-    if (dx * dx + dy * dy <= maxDistSq) {
+  for (const entry of tokens) {
+    const pos = "position" in entry ? entry.position : entry;
+    const radiusPx = "radiusPx" in entry ? entry.radiusPx : 0;
+    const rawDist = targetEndpoints
+      ? Math.sqrt(
+          pointToSegmentDistanceSq(pos, targetEndpoints[0], targetEndpoints[1])
+        )
+      : Math.hypot(pos.x - targetCenter.x, pos.y - targetCenter.y);
+    if (rawDist - radiusPx <= maxDistancePx + 1e-3) {
       return true;
     }
   }
@@ -451,14 +632,61 @@ export function extractWallCornerWaypoints(
   return deduped;
 }
 
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+function heapPush(heap: number[], nodeIdx: number, fScore: Float64Array): void {
+  heap.push(nodeIdx);
+  let i = heap.length - 1;
+  while (i > 0) {
+    const parent = (i - 1) >> 1;
+    if (fScore[heap[parent]] <= fScore[heap[i]]) {
+      break;
+    }
+    const tmp = heap[parent];
+    heap[parent] = heap[i];
+    heap[i] = tmp;
+    i = parent;
+  }
+}
+
+function heapPop(heap: number[], fScore: Float64Array): number {
+  const top = heap[0];
+  const last = heap.pop()!;
+  if (heap.length > 0) {
+    heap[0] = last;
+    let i = 0;
+    const len = heap.length;
+    while (true) {
+      const left = (i << 1) + 1;
+      const right = left + 1;
+      let smallest = i;
+      if (left < len && fScore[heap[left]] < fScore[heap[smallest]]) {
+        smallest = left;
+      }
+      if (right < len && fScore[heap[right]] < fScore[heap[smallest]]) {
+        smallest = right;
+      }
+      if (smallest === i) {
+        break;
+      }
+      const tmp = heap[i];
+      heap[i] = heap[smallest];
+      heap[smallest] = tmp;
+      i = smallest;
+    }
+  }
+  return top;
+}
+
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function hasReachableBypassPath(
   from: Vector2,
   to: Vector2,
   fullBarriers: Segment2D[],
   waypoints: Vector2[],
-  maxExpanded = 180
+  maxExpanded = 180,
+  spatialIndex?: SpatialSegmentIndex
 ): boolean {
-  if (!isMovementBlocked(from, to, fullBarriers)) {
+  if (!isMovementBlocked(from, to, fullBarriers, spatialIndex)) {
     return true;
   }
 
@@ -495,23 +723,17 @@ export function hasReachableBypassPath(
 
   gScore[startIdx] = 0;
   fScore[startIdx] = Math.hypot(to.x - from.x, to.y - from.y);
-  const open: number[] = [startIdx];
+  const openHeap: number[] = [startIdx];
   inOpen[startIdx] = 1;
 
   let expanded = 0;
-  while (open.length > 0 && expanded < maxExpanded) {
-    let bestPos = 0;
-    for (let i = 1; i < open.length; i++) {
-      if (fScore[open[i]] < fScore[open[bestPos]]) {
-        bestPos = i;
-      }
-    }
-
-    const u = open[bestPos];
-    open[bestPos] = open[open.length - 1];
-    open.pop();
+  while (openHeap.length > 0 && expanded < maxExpanded) {
+    const u = heapPop(openHeap, fScore);
     inOpen[u] = 0;
 
+    if (closed[u]) {
+      continue;
+    }
     if (u === goalIdx) {
       return true;
     }
@@ -521,7 +743,7 @@ export function hasReachableBypassPath(
 
     if (
       u !== startIdx &&
-      !isMovementBlocked(nodes[u], nodes[goalIdx], fullBarriers)
+      !isMovementBlocked(nodes[u], nodes[goalIdx], fullBarriers, spatialIndex)
     ) {
       return true;
     }
@@ -538,7 +760,7 @@ export function hasReachableBypassPath(
       if (tentativeG >= gScore[v]) {
         continue;
       }
-      if (isMovementBlocked(nodes[u], nodes[v], fullBarriers)) {
+      if (isMovementBlocked(nodes[u], nodes[v], fullBarriers, spatialIndex)) {
         continue;
       }
 
@@ -546,10 +768,8 @@ export function hasReachableBypassPath(
       fScore[v] =
         tentativeG +
         Math.hypot(nodes[goalIdx].x - nodes[v].x, nodes[goalIdx].y - nodes[v].y);
-      if (!inOpen[v]) {
-        open.push(v);
-        inOpen[v] = 1;
-      }
+      heapPush(openHeap, v, fScore);
+      inOpen[v] = 1;
     }
   }
 

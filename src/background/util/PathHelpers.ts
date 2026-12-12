@@ -101,8 +101,11 @@ export class PathHelpers {
       while (measure !== null) {
         try {
           const pathLength = measure.length();
-          const numSamples = Math.ceil(pathLength / distance);
-          for (let sample = 0; sample < numSamples; sample++) {
+          if (pathLength <= 0) {
+            continue;
+          }
+          const numSamples = Math.max(1, Math.ceil(pathLength / distance));
+          for (let sample = 0; sample <= numSamples; sample++) {
             const sampleDistance = Math.min(sample * distance, pathLength);
             const [x, y] = measure.getPosTan(sampleDistance);
             points.push({ x, y });
@@ -216,38 +219,59 @@ export class PathHelpers {
               isClose = true;
             }
           }
+          if (pathLength > 0) {
+            const tail = measure.getPosTan(pathLength);
+            const tailDistance = Math2.distance(
+              { x: tail[0], y: tail[1] },
+              point
+            );
+            if (tailDistance < bestDistance) {
+              best = tail;
+              bestContourLength = pathLength;
+              bestDistance = tailDistance;
+              bestLength = pathLength;
+              bestContour = i;
+              isClose = true;
+            }
+          }
 
           if (isClose) {
             precision /= 2;
             while (precision > 0.5) {
               const beforeLength = bestContourLength - precision;
               const afterLength = bestContourLength + precision;
-              const before = measure.getPosTan(beforeLength);
-              const after = measure.getPosTan(afterLength);
-              const beforeDistance = Math2.distance(
-                { x: before[0], y: before[1] },
-                point
-              );
-              const afterDistance = Math2.distance(
-                { x: after[0], y: after[1] },
-                point
-              );
-              if (beforeLength >= 0 && beforeDistance < bestDistance) {
-                best = before;
-                bestContourLength = beforeLength;
-                bestDistance = beforeDistance;
-                bestLength = beforeLength;
-                bestContour = i;
-              } else if (
-                afterLength <= pathLength &&
-                afterDistance < bestDistance
-              ) {
-                best = after;
-                bestContourLength = afterLength;
-                bestDistance = afterDistance;
-                bestLength = afterLength;
-                bestContour = i;
-              } else {
+              let improved = false;
+              if (beforeLength >= 0) {
+                const before = measure.getPosTan(beforeLength);
+                const beforeDistance = Math2.distance(
+                  { x: before[0], y: before[1] },
+                  point
+                );
+                if (beforeDistance < bestDistance) {
+                  best = before;
+                  bestContourLength = beforeLength;
+                  bestDistance = beforeDistance;
+                  bestLength = beforeLength;
+                  bestContour = i;
+                  improved = true;
+                }
+              }
+              if (!improved && afterLength <= pathLength) {
+                const after = measure.getPosTan(afterLength);
+                const afterDistance = Math2.distance(
+                  { x: after[0], y: after[1] },
+                  point
+                );
+                if (afterDistance < bestDistance) {
+                  best = after;
+                  bestContourLength = afterLength;
+                  bestDistance = afterDistance;
+                  bestLength = afterLength;
+                  bestContour = i;
+                  improved = true;
+                }
+              }
+              if (!improved) {
                 precision /= 2;
               }
             }
@@ -397,7 +421,11 @@ export class PathHelpers {
     return null;
   }
 
-  static shapeToSkPath(CanvasKit: CanvasKit, shape: Shape, out?: SkPath) {
+  static shapeToSkPath(
+    CanvasKit: CanvasKit,
+    shape: Shape,
+    out?: SkPath
+  ): SkPath | null {
     const skPath = out ?? new CanvasKit.Path();
     if (shape.shapeType === "RECTANGLE") {
       skPath.addRect(CanvasKit.XYWHRect(0, 0, shape.width, shape.height));
@@ -419,7 +447,10 @@ export class PathHelpers {
       const radius = Math.min(shape.width, shape.height) / 2;
       RegularPolygon.addToSkPath(skPath, radius, 6);
     } else {
-      throw Error("Unable to get path for shape: path type not implemented");
+      if (!out) {
+        skPath.delete();
+      }
+      return null;
     }
     return skPath;
   }

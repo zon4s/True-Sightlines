@@ -2,7 +2,7 @@
 import OBR, { Player, Vector2 } from "@owlbear-rodeo/sdk";
 import { t } from "../../i18n/translations";
 import { OPENING_POPOVER_ID } from "../../types/Broadcast";
-import { Opening } from "../../types/Opening";
+import { applyOpeningAction, Opening } from "../../types/Opening";
 import {
   Language,
   PlayerControlsSettings,
@@ -15,12 +15,17 @@ import {
 } from "../reconcile/PlayerOpeningOverlay";
 import { Reconciler } from "../reconcile/Reconciler";
 import { isWithinInteractionDistance } from "../util/Geometry";
+import {
+  convertDistanceFtToPixels,
+  resolvePlayerTokens,
+} from "../util/playerTokens";
 import { sendOpeningAction } from "./BroadcastController";
 import { playLockedSound } from "./SoundEffects";
 
 const QUICK_INTERACT_ACTION_ID = getPluginId("player-quick-interact");
 const DOUBLE_CLICK_WINDOW_MS = 400;
 const NOTIFICATION_COOLDOWN_MS = 600;
+const IN_FLIGHT_ACTION_COOLDOWN_MS = 350;
 
 export async function openOpeningPopover(
   wallId: string,
@@ -37,11 +42,13 @@ export async function openOpeningPopover(
     kind: opening.kind,
     open: opening.open ? "1" : "0",
     passable: opening.passable ? "1" : "0",
-    locked: opening.locked ? "1" : "0",
-    secret: opening.secret ? "1" : "0",
     dir: opening.direction,
     lang,
   });
+  if (role === "GM") {
+    params.set("locked", opening.locked ? "1" : "0");
+    params.set("secret", opening.secret ? "1" : "0");
+  }
 
   const height =
     role === "PLAYER" ? 116 : opening.kind === "door" ? 216 : 254;
@@ -83,6 +90,9 @@ export class PlayerInteractionController {
   private active = false;
   private gridDpi = 150;
   private gridScaleMultiplier = 5;
+  private gridUnit = "ft";
+  private lastValidTokenSelection: string[] = [];
+  private inFlightActions: Map<string, number> = new Map();
   private lastClick: { key: string; timestamp: number } | null = null;
   private lastNotificationId: string | null = null;
   private lastNotificationAt = 0;
@@ -103,14 +113,12 @@ export class PlayerInteractionController {
     void this.refreshGridMetrics();
     void this.syncQuickInteractAction();
 
-    this.unsubscribeGrid = OBR.scene.grid.onChange((grid) => {
-      this.gridDpi = grid.dpi;
-      const parsedScale = parseFloat(grid.scale);
-      this.gridScaleMultiplier =
-        Number.isFinite(parsedScale) && parsedScale > 0 ? parsedScale : 5;
+    this.unsubscribeGrid = OBR.scene.grid.onChange(() => {
+      void this.refreshGridMetrics();
     });
     this.unsubscribeSceneReady = OBR.scene.onReadyChange((ready) => {
       if (ready) {
+        this.lastValidTokenSelection = [];
         void this.refreshGridMetrics();
       }
     });
@@ -125,6 +133,8 @@ export class PlayerInteractionController {
     }
     this.active = false;
     this.lastClick = null;
+    this.lastValidTokenSelection = [];
+    this.inFlightActions.clear();
     this.lastNotificationId = null;
     this.lastNotificationAt = 0;
     this.unsubscribePlayer?.();
@@ -169,46 +179,49 @@ export class PlayerInteractionController {
     if (this.active) {
       this.gridDpi = dpi;
       this.gridScaleMultiplier = scale.parsed.multiplier || 5;
+      this.gridUnit = scale.parsed.unit || "ft";
     }
   }
 
   private getMaxDistancePx(room: RoomSettings): number {
-    return (
-      (room.interactionDistanceFt / (this.gridScaleMultiplier || 5)) *
+    return convertDistanceFtToPixels(
+      room.interactionDistanceFt,
+      this.gridDpi,
+      this.gridScaleMultiplier,
+      this.gridUnit
+    );
+  }
+
+  private getPlayerTokens(selectedIds?: readonly string[]) {
+    const ids =
+      selectedIds && selectedIds.length > 0
+        ? selectedIds
+        : this.lastValidTokenSelection;
+    return resolvePlayerTokens(
+      this.reconciler.getItems(),
+      OBR.player.id || null,
+      ids,
       this.gridDpi
     );
   }
 
-  private getPlayerTokenCenters(selectedIds?: string[]): Vector2[] {
-    const playerId = OBR.player.id;
-    const items = this.reconciler.getItems();
-    const selectedSet =
-      selectedIds && selectedIds.length > 0 ? new Set(selectedIds) : null;
-    const selected: Vector2[] = [];
-    const owned: Vector2[] = [];
-    const fallbackLit: Vector2[] = [];
-
-    for (const item of items) {
-      if (
-        !item.visible ||
-        (item.layer !== "CHARACTER" && item.layer !== "MOUNT")
-      ) {
-        continue;
-      }
-      if (selectedSet?.has(item.id)) {
-        selected.push(item.position);
-      }
-      if (playerId && item.createdUserId === playerId) {
-        owned.push(item.position);
-      } else if (getPluginId("light") in item.metadata) {
-        fallbackLit.push(item.position);
+  private isOnAllowedSide(
+    tokens: { position: Vector2 }[],
+    handle: PlayerOpeningHandle
+  ): boolean {
+    if (!handle.allowedDir || tokens.length === 0) {
+      return true;
+    }
+    const dir = handle.allowedDir;
+    for (const tok of tokens) {
+      const side =
+        (handle.worldCenter.x - tok.position.x) * dir.x +
+        (handle.worldCenter.y - tok.position.y) * dir.y;
+      if (side > -2) {
+        return true;
       }
     }
-
-    if (selected.length > 0) {
-      return selected;
-    }
-    return owned.length > 0 ? owned : fallbackLit;
+    return false;
   }
 
   private async showFeedbackNotification(
@@ -233,14 +246,14 @@ export class PlayerInteractionController {
     }
     const room = this.getRoomSettings();
     const selectedIds = await OBR.player.getSelection();
-    const tokenCenters = this.getPlayerTokenCenters(selectedIds);
+    const tokens = this.getPlayerTokens(selectedIds);
     const maxDistancePx = room.interactionDistanceEnabled
       ? this.getMaxDistancePx(room)
       : 0;
 
     const visibleHandles = this.overlay
       .getVisibleHandles()
-      .filter((h) => !h.opening.secret);
+      .filter((h) => !h.opening.secret && this.isOnAllowedSide(tokens, h));
 
     if (visibleHandles.length === 0) {
       return;
@@ -248,14 +261,15 @@ export class PlayerInteractionController {
 
     let candidates = visibleHandles;
     if (room.interactionDistanceEnabled) {
-      if (tokenCenters.length === 0) {
+      if (tokens.length === 0) {
         return;
       }
       candidates = visibleHandles.filter((handle) =>
         isWithinInteractionDistance(
-          tokenCenters,
+          tokens,
           handle.worldCenter,
-          maxDistancePx
+          maxDistancePx,
+          handle.worldEndpoints
         )
       );
       if (candidates.length === 0) {
@@ -264,12 +278,12 @@ export class PlayerInteractionController {
     }
 
     let bestHandle: PlayerOpeningHandle | null = null;
-    if (tokenCenters.length > 0) {
+    if (tokens.length > 0) {
       let bestDistSq = Infinity;
       for (const handle of candidates) {
-        for (const pos of tokenCenters) {
-          const dx = pos.x - handle.worldCenter.x;
-          const dy = pos.y - handle.worldCenter.y;
+        for (const tok of tokens) {
+          const dx = tok.position.x - handle.worldCenter.x;
+          const dy = tok.position.y - handle.worldCenter.y;
           const distSq = dx * dx + dy * dy;
           if (distSq < bestDistSq) {
             bestDistSq = distSq;
@@ -288,25 +302,46 @@ export class PlayerInteractionController {
     await this.interactWithHandle(bestHandle, "quick");
   }
 
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   private async handlePlayerChange(player: Player): Promise<void> {
     if (!this.active || !player.selection || player.selection.length === 0) {
       return;
     }
 
     const matched: PlayerOpeningHandle[] = [];
+    const sceneTokenIds: string[] = [];
+    const itemsById = new Map(
+      this.reconciler.getItems().map((item) => [item.id, item])
+    );
+
     for (const id of player.selection) {
       const handle = this.overlay.getHandleByBillboardId(id);
       if (handle) {
         matched.push(handle);
+      } else {
+        const item = itemsById.get(id);
+        if (item && (item.layer === "CHARACTER" || item.layer === "MOUNT")) {
+          sceneTokenIds.push(id);
+        }
       }
     }
 
     if (matched.length === 0) {
+      if (sceneTokenIds.length > 0) {
+        this.lastValidTokenSelection = sceneTokenIds;
+      }
       return;
     }
 
-    // Clear selection immediately so players never drag or keep focus on portal icons
-    await OBR.player.deselect(matched.map((m) => m.billboardId));
+    // Restore the player's previous token selection while clearing billboard focus.
+    const validPrev = this.lastValidTokenSelection.filter((id) =>
+      itemsById.has(id)
+    );
+    if (validPrev.length > 0) {
+      await OBR.player.select(validPrev, true);
+    } else {
+      await OBR.player.deselect(matched.map((m) => m.billboardId));
+    }
 
     const target = matched[0];
     const controls = this.getPlayerControls();
@@ -327,6 +362,7 @@ export class PlayerInteractionController {
     await this.interactWithHandle(target, "click");
   }
 
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   private async interactWithHandle(
     target: PlayerOpeningHandle,
     mode: "click" | "quick"
@@ -337,19 +373,29 @@ export class PlayerInteractionController {
 
     const room = this.getRoomSettings();
     const lang = this.getLanguage();
+    const tokens = this.getPlayerTokens();
+
+    if (!this.isOnAllowedSide(tokens, target)) {
+      return;
+    }
 
     if (room.interactionDistanceEnabled) {
       const maxDistancePx = this.getMaxDistancePx(room);
-      const tokenCenters = this.getPlayerTokenCenters();
       if (
         !isWithinInteractionDistance(
-          tokenCenters,
+          tokens,
           target.worldCenter,
-          maxDistancePx
+          maxDistancePx,
+          target.worldEndpoints
         )
       ) {
-        playLockedSound();
-        await this.showFeedbackNotification(t(lang, "tooFar"), "INFO");
+        await this.showFeedbackNotification(
+          t(lang, "tooFarWithLimit", {
+            distance: room.interactionDistanceFt,
+            unit: "ft",
+          }),
+          "INFO"
+        );
         return;
       }
     }
@@ -360,17 +406,28 @@ export class PlayerInteractionController {
       return;
     }
 
-    if (target.opening.kind === "door") {
+    const key = `${target.wallId}:${target.openingId}`;
+    if (target.opening.kind === "door" || mode === "quick") {
+      const action =
+        target.opening.kind === "door" ? "toggle-open" : "toggle-sight";
+      const now = Date.now();
+      const cooldownUntil = this.inFlightActions.get(key);
+      if (cooldownUntil !== undefined && now < cooldownUntil) {
+        return;
+      }
+      this.inFlightActions.set(key, now + IN_FLIGHT_ACTION_COOLDOWN_MS);
+      const optimistic = applyOpeningAction(target.opening, action, "PLAYER");
+      if (optimistic.changed) {
+        this.overlay.applyOptimisticOpening(
+          target.wallId,
+          target.openingId,
+          optimistic.opening
+        );
+      }
       await sendOpeningAction({
         wallId: target.wallId,
         openingId: target.openingId,
-        action: "toggle-open",
-      });
-    } else if (mode === "quick") {
-      await sendOpeningAction({
-        wallId: target.wallId,
-        openingId: target.openingId,
-        action: "toggle-sight",
+        action,
       });
     } else {
       await openOpeningPopover(

@@ -5,8 +5,30 @@ import {
   OPENING_ACTION_CHANNEL,
   OpeningActionMessage,
 } from "../../types/Broadcast";
-import { applyOpeningAction, readOpenings } from "../../types/Opening";
-import { getPluginId } from "../../util/getPluginId";
+import { updateWallOpeningMetadata } from "../../types/Opening";
+import { RoomSettings } from "../../types/Settings";
+import { Reconciler } from "../reconcile/Reconciler";
+import { OpeningReactor } from "../reconcile/reactors/OpeningReactor";
+import { WallReactor } from "../reconcile/reactors/WallReactor";
+import {
+  getAllowedDirectionVector,
+  getVisibleLights,
+  isOpeningVisibleToLights,
+  isWithinInteractionDistance,
+} from "../util/Geometry";
+import {
+  convertDistanceFtToPixels,
+  extractSceneLights,
+  resolvePlayerTokens,
+} from "../util/playerTokens";
+
+export interface BroadcastControllerOptions {
+  reconciler: Reconciler;
+  openingReactor: OpeningReactor;
+  wallReactor: WallReactor;
+  getRole: () => "GM" | "PLAYER";
+  getRoomSettings: () => RoomSettings;
+}
 
 export async function sendOpeningAction(
   message: OpeningActionMessage
@@ -16,35 +38,127 @@ export async function sendOpeningAction(
   });
 }
 
-// Relays player-triggered opening toggles through the GM client in a single IPC call
+// Relays and authoritatively validates player-triggered opening toggles on the GM client.
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function initBroadcastController(
-  getRole: () => "GM" | "PLAYER"
+  options: BroadcastControllerOptions
 ): () => void {
+  const {
+    reconciler,
+    openingReactor,
+    wallReactor,
+    getRole,
+    getRoomSettings,
+  } = options;
+
   return OBR.broadcast.onMessage(OPENING_ACTION_CHANNEL, (event) => {
     if (getRole() !== "GM" || !isOpeningActionMessage(event.data)) {
       return;
     }
-
-    const { wallId, openingId, action } = event.data;
-    void OBR.scene.items.updateItems([wallId], (drafts) => {
-      const target = drafts[0];
-      if (!target) {
-        return;
-      }
-      const nextOpenings = readOpenings(target.metadata);
-      const targetIndex = nextOpenings.findIndex((o) => o.id === openingId);
-      if (targetIndex < 0) {
-        return;
-      }
-      const validated = applyOpeningAction(
-        nextOpenings[targetIndex],
-        action,
-        "PLAYER"
-      );
-      if (validated.changed) {
-        nextOpenings[targetIndex] = validated.opening;
-        target.metadata[getPluginId("openings")] = nextOpenings;
-      }
-    });
+    void handleAuthorizedPlayerAction(event.connectionId, event.data);
   });
+
+  async function handleAuthorizedPlayerAction(
+    connectionId: string,
+    message: OpeningActionMessage
+  ): Promise<void> {
+    const items = reconciler.getItems();
+    const wallItem = items.find((item) => item.id === message.wallId);
+    if (!wallItem || wallItem.layer !== "FOG") {
+      return;
+    }
+
+    const comp = openingReactor
+      .getOpenings()
+      .find(
+        (op) => op.wallId === message.wallId && op.base.id === message.openingId
+      );
+    if (!comp || comp.base.secret || comp.base.locked) {
+      return;
+    }
+    if (!comp.worldCenter || !comp.worldNormal) {
+      return;
+    }
+
+    const visionSegments = wallReactor.getVisionSegments();
+    const visionIndex = wallReactor.getVisionIndex();
+    const activeLights = getVisibleLights(
+      extractSceneLights(items),
+      visionSegments,
+      visionIndex
+    );
+    const allowedDir = getAllowedDirectionVector(
+      comp.worldNormal,
+      comp.base.direction
+    );
+    if (
+      !isOpeningVisibleToLights(
+        comp.worldCenter,
+        comp.worldNormal,
+        comp.wallStrokeWidth,
+        activeLights,
+        visionSegments,
+        allowedDir,
+        visionIndex
+      )
+    ) {
+      return;
+    }
+
+    const room = getRoomSettings();
+    if (room.interactionDistanceEnabled) {
+      const [partyPlayers, dpi, scale] = await Promise.all([
+        OBR.party.getPlayers(),
+        OBR.scene.grid.getDpi(),
+        OBR.scene.grid.getScale(),
+      ]);
+      const sender = partyPlayers.find((p) => p.connectionId === connectionId);
+      if (!sender) {
+        return;
+      }
+      const tokens = resolvePlayerTokens(
+        items,
+        sender.id,
+        sender.selection ?? [],
+        dpi
+      );
+      if (tokens.length === 0) {
+        return;
+      }
+      const maxDistPx = convertDistanceFtToPixels(
+        room.interactionDistanceFt,
+        dpi,
+        scale.parsed.multiplier || 5,
+        scale.parsed.unit || "ft"
+      );
+      if (
+        !isWithinInteractionDistance(
+          tokens,
+          comp.worldCenter,
+          maxDistPx,
+          comp.worldEndpoints
+        )
+      ) {
+        return;
+      }
+      if (allowedDir) {
+        const hasAllowedSideToken = tokens.some((tok) => {
+          const side =
+            (comp.worldCenter!.x - tok.position.x) * allowedDir.x +
+            (comp.worldCenter!.y - tok.position.y) * allowedDir.y;
+          return side > -2;
+        });
+        if (!hasAllowedSideToken) {
+          return;
+        }
+      }
+    }
+
+    await updateWallOpeningMetadata(
+      message.wallId,
+      message.openingId,
+      message.action,
+      "PLAYER"
+    );
+  }
 }

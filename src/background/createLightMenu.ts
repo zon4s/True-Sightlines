@@ -21,6 +21,7 @@ export async function createLightMenu(lang: Language): Promise<void> {
             { key: ["metadata", getPluginId("light")], value: undefined },
           ],
           permissions: ["UPDATE"],
+          roles: ["GM"],
         },
       },
       {
@@ -33,6 +34,7 @@ export async function createLightMenu(lang: Language): Promise<void> {
             { key: ["metadata", getPluginId("light")], value: undefined },
           ],
           permissions: ["UPDATE"],
+          roles: ["GM"],
         },
       },
     ],
@@ -69,6 +71,7 @@ export async function createLightMenu(lang: Language): Promise<void> {
             },
           ],
           permissions: ["UPDATE"],
+          roles: ["GM"],
         },
       },
     ],

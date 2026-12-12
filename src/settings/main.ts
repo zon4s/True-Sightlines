@@ -1,0 +1,638 @@
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+import "./Settings.css";
+import OBR from "@owlbear-rodeo/sdk";
+import { t, TranslationDictionary } from "../i18n/translations";
+import { applyBulkOpeningState, BulkOpeningScope, readOpenings } from "../types/Opening";
+import {
+  ClickModifierBinding,
+  DEFAULT_GM_CONTROLS,
+  DEFAULT_PLAYER_CONTROLS,
+  DEFAULT_ROOM_SETTINGS,
+  findGmControlConflicts,
+  GmControlsSettings,
+  loadGmControls,
+  loadPlayerControls,
+  loadUserLanguagePref,
+  PlayerControlsSettings,
+  readRoomSettings,
+  resolveEffectiveLanguage,
+  ROOM_SETTINGS_KEY,
+  RoomSettings,
+  sanitizeDistanceFt,
+  sanitizeShortcut,
+  saveGmControls,
+  savePlayerControls,
+  saveUserLanguagePref,
+  SETTINGS_CHANGED_CHANNEL,
+  UserLanguagePref,
+} from "../types/Settings";
+import { applyDocumentLanguage, applyObrTheme, debounce } from "../ui/dom";
+import { createNumberInput, NumberInputControl } from "../ui/numberInput";
+import { getPluginId } from "../util/getPluginId";
+
+const BINDING_OPTIONS: {
+  value: ClickModifierBinding;
+  labelKey: keyof TranslationDictionary;
+}[] = [
+  { value: "click", labelKey: "bindingClick" },
+  { value: "shift-click", labelKey: "bindingShiftClick" },
+  { value: "ctrl-click", labelKey: "bindingCtrlClick" },
+  { value: "alt-click", labelKey: "bindingAltClick" },
+];
+
+function notifySettingsChanged(): void {
+  if (!OBR.isAvailable) {
+    return;
+  }
+  void OBR.broadcast.sendMessage(
+    SETTINGS_CHANGED_CHANNEL,
+    {},
+    { destination: "LOCAL" }
+  );
+}
+
+function initSettings(): void {
+  const rootEl = document.getElementById("root");
+  if (!rootEl) {
+    return;
+  }
+
+  let role: "GM" | "PLAYER" = "PLAYER";
+  let roomSettings: RoomSettings = { ...DEFAULT_ROOM_SETTINGS };
+  let gmControls: GmControlsSettings = loadGmControls();
+  let playerControls: PlayerControlsSettings = loadPlayerControls();
+  let userLangPref: UserLanguagePref = loadUserLanguagePref();
+  let bulkScope: BulkOpeningScope = "all";
+  let bulkBusy = false;
+  let lastHeight = 0;
+  let activeNumberControl: NumberInputControl | null = null;
+
+  const commitRoomMetadata = debounce((next: RoomSettings) => {
+    if (!OBR.isAvailable || role !== "GM") {
+      return;
+    }
+    void OBR.room.setMetadata({
+      [ROOM_SETTINGS_KEY]: next,
+    });
+  }, 180);
+
+  function updateRoomSettings(
+    patch: Partial<RoomSettings>,
+    immediate = true
+  ): void {
+    if (role !== "GM") {
+      return;
+    }
+    const next: RoomSettings = {
+      ...roomSettings,
+      ...patch,
+      interactionDistanceFt: sanitizeDistanceFt(
+        patch.interactionDistanceFt ?? roomSettings.interactionDistanceFt
+      ),
+    };
+    roomSettings = next;
+    if (immediate) {
+      commitRoomMetadata.cancel();
+      if (OBR.isAvailable) {
+        void OBR.room.setMetadata({ [ROOM_SETTINGS_KEY]: next });
+      }
+      render();
+    } else {
+      commitRoomMetadata(next);
+    }
+  }
+
+  function updateGmControls(patch: Partial<GmControlsSettings>): void {
+    gmControls = { ...gmControls, ...patch };
+    saveGmControls(gmControls);
+    notifySettingsChanged();
+    render();
+  }
+
+  function updatePlayerControls(patch: Partial<PlayerControlsSettings>): void {
+    playerControls = { ...playerControls, ...patch };
+    savePlayerControls(playerControls);
+    notifySettingsChanged();
+    render();
+  }
+
+  async function handleBulkSetOpen(open: boolean): Promise<void> {
+    if (role !== "GM" || bulkBusy || !OBR.isAvailable) {
+      return;
+    }
+    bulkBusy = true;
+    render();
+    try {
+      const fogItems = await OBR.scene.items.getItems(
+        (item) => item.layer === "FOG"
+      );
+      const changedIds: string[] = [];
+      for (const item of fogItems) {
+        const openings = readOpenings(item.metadata);
+        if (openings.length === 0) {
+          continue;
+        }
+        const res = applyBulkOpeningState(openings, open, bulkScope);
+        if (res.changed) {
+          changedIds.push(item.id);
+        }
+      }
+      if (changedIds.length > 0) {
+        await OBR.scene.items.updateItems(changedIds, (drafts) => {
+          for (const draft of drafts) {
+            const openings = readOpenings(draft.metadata);
+            const res = applyBulkOpeningState(openings, open, bulkScope);
+            if (res.changed) {
+              draft.metadata[getPluginId("openings")] = res.openings;
+            }
+          }
+        });
+      }
+    } finally {
+      bulkBusy = false;
+      render();
+    }
+  }
+
+  function syncActionHeight(container: HTMLElement): void {
+    if (!OBR.isAvailable) {
+      return;
+    }
+    const measured = Math.ceil(container.scrollHeight);
+    if (measured > 0 && measured !== lastHeight) {
+      lastHeight = measured;
+      OBR.onReady(() => {
+        void OBR.action.setHeight(measured);
+      });
+    }
+  }
+
+  function createSelectRow(options: {
+    id: string;
+    name: string;
+    label: string;
+    value: string;
+    items: { value: string; label: string }[];
+    onChange: (value: string) => void;
+  }): HTMLDivElement {
+    const row = document.createElement("div");
+    row.className = "ts-row";
+
+    const label = document.createElement("label");
+    label.className = "ts-label";
+    label.htmlFor = options.id;
+    label.textContent = options.label;
+
+    const select = document.createElement("select");
+    select.id = options.id;
+    select.name = options.name;
+    select.className = "ts-select";
+
+    for (const item of options.items) {
+      const opt = document.createElement("option");
+      opt.value = item.value;
+      opt.textContent = item.label;
+      if (item.value === options.value) {
+        opt.selected = true;
+      }
+      select.appendChild(opt);
+    }
+
+    select.addEventListener("change", () => options.onChange(select.value));
+    row.append(label, select);
+    return row;
+  }
+
+  function createSwitchRow(options: {
+    id: string;
+    name: string;
+    label: string;
+    checked: boolean;
+    onChange: (checked: boolean) => void;
+  }): HTMLDivElement {
+    const row = document.createElement("div");
+    row.className = "ts-row";
+
+    const label = document.createElement("label");
+    label.className = "ts-label";
+    label.htmlFor = options.id;
+    label.textContent = options.label;
+
+    const input = document.createElement("input");
+    input.id = options.id;
+    input.name = options.name;
+    input.type = "checkbox";
+    input.setAttribute("role", "switch");
+    input.className = "ts-switch";
+    input.checked = options.checked;
+    input.addEventListener("change", () => options.onChange(input.checked));
+
+    row.append(label, input);
+    return row;
+  }
+
+  function render(): void {
+    activeNumberControl?.destroy();
+    activeNumberControl = null;
+
+    const lang = resolveEffectiveLanguage(roomSettings, userLangPref);
+    applyDocumentLanguage(lang);
+
+    const container = document.createElement("main");
+    container.className = "ts-settings";
+
+    const header = document.createElement("header");
+    header.className = "ts-header";
+    const h1 = document.createElement("h1");
+    h1.className = "ts-h1";
+    h1.textContent = "True Sightlines";
+    const sub = document.createElement("span");
+    sub.className = "ts-subtitle";
+    sub.textContent = t(lang, "settings");
+    header.append(h1, sub);
+    container.appendChild(header);
+
+    const form = document.createElement("form");
+    form.className = "ts-form";
+    form.addEventListener("submit", (e) => e.preventDefault());
+
+    // Language section
+    const langFieldset = document.createElement("fieldset");
+    langFieldset.className = "ts-section";
+    const langLegend = document.createElement("legend");
+    langLegend.className = "ts-legend";
+    langLegend.textContent = t(lang, "language");
+    langFieldset.appendChild(langLegend);
+
+    if (role === "GM") {
+      const roomLangRow = document.createElement("div");
+      roomLangRow.className = "ts-row";
+      const roomLangLabel = document.createElement("span");
+      roomLangLabel.id = "ts-room-lang-label";
+      roomLangLabel.className = "ts-label";
+      roomLangLabel.textContent = t(lang, "roomLanguage");
+
+      const seg = document.createElement("div");
+      seg.className = "ts-seg-group";
+      seg.setAttribute("role", "group");
+      seg.setAttribute("aria-labelledby", "ts-room-lang-label");
+
+      for (const code of ["en", "ru"] as const) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ts-seg-btn";
+        btn.textContent = code.toUpperCase();
+        btn.setAttribute(
+          "aria-pressed",
+          roomSettings.defaultLanguage === code ? "true" : "false"
+        );
+        btn.addEventListener("click", () =>
+          updateRoomSettings({ defaultLanguage: code }, true)
+        );
+        seg.appendChild(btn);
+      }
+
+      roomLangRow.append(roomLangLabel, seg);
+      langFieldset.appendChild(roomLangRow);
+    }
+
+    langFieldset.appendChild(
+      createSelectRow({
+        id: "ts-my-language",
+        name: "myLanguage",
+        label: t(lang, "myLanguage"),
+        value: userLangPref,
+        items: [
+          { value: "room", label: t(lang, "roomDefault") },
+          { value: "en", label: "English" },
+          { value: "ru", label: "Русский" },
+        ],
+        onChange: (val) => {
+          userLangPref = val as UserLanguagePref;
+          saveUserLanguagePref(userLangPref);
+          notifySettingsChanged();
+          render();
+        },
+      })
+    );
+    form.appendChild(langFieldset);
+
+    if (role === "GM") {
+      // Interaction Distance section
+      const distFieldset = document.createElement("fieldset");
+      distFieldset.className = "ts-section";
+      const distLegend = document.createElement("legend");
+      distLegend.className = "ts-legend";
+      distLegend.textContent = t(lang, "interactionDistance");
+      distFieldset.appendChild(distLegend);
+
+      distFieldset.appendChild(
+        createSwitchRow({
+          id: "ts-limit-distance",
+          name: "limitDistance",
+          label: t(lang, "limitInteractionDistance"),
+          checked: roomSettings.interactionDistanceEnabled,
+          onChange: (checked) =>
+            updateRoomSettings({ interactionDistanceEnabled: checked }, true),
+        })
+      );
+
+      if (roomSettings.interactionDistanceEnabled) {
+        const num = createNumberInput({
+          id: "ts-distance-ft",
+          name: "distanceFt",
+          label: t(lang, "distanceFt"),
+          value: roomSettings.interactionDistanceFt,
+          min: 1,
+          step: 5,
+          unit: "ft",
+          debounceMs: 180,
+          numberToText: (v) => `${Math.round(v * 100) / 100}`,
+          onChange: (val) =>
+            updateRoomSettings({ interactionDistanceFt: val }, false),
+        });
+        activeNumberControl = num;
+        distFieldset.appendChild(num.element);
+      }
+      form.appendChild(distFieldset);
+
+      // Bulk Actions section
+      const bulkFieldset = document.createElement("fieldset");
+      bulkFieldset.className = "ts-section";
+      const bulkLegend = document.createElement("legend");
+      bulkLegend.className = "ts-legend";
+      bulkLegend.textContent = t(lang, "bulkActions");
+      bulkFieldset.appendChild(bulkLegend);
+
+      const scopeGroup = document.createElement("div");
+      scopeGroup.className = "ts-seg-group ts-seg-group--full";
+      scopeGroup.setAttribute("role", "group");
+      scopeGroup.setAttribute("aria-label", t(lang, "bulkActions"));
+
+      for (const scope of [
+        { val: "all", key: "bulkScopeAll" },
+        { val: "locked", key: "bulkScopeLocked" },
+        { val: "secret", key: "bulkScopeSecret" },
+      ] as const) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ts-seg-btn";
+        btn.textContent = t(lang, scope.key);
+        btn.setAttribute(
+          "aria-pressed",
+          bulkScope === scope.val ? "true" : "false"
+        );
+        btn.addEventListener("click", () => {
+          bulkScope = scope.val;
+          render();
+        });
+        scopeGroup.appendChild(btn);
+      }
+      bulkFieldset.appendChild(scopeGroup);
+
+      const bulkBtns = document.createElement("div");
+      bulkBtns.className = "ts-action-row";
+      const openAllBtn = document.createElement("button");
+      openAllBtn.type = "button";
+      openAllBtn.className = "ts-btn ts-btn--success";
+      openAllBtn.disabled = bulkBusy;
+      openAllBtn.textContent = t(lang, "openAll");
+      openAllBtn.addEventListener("click", () => void handleBulkSetOpen(true));
+
+      const closeAllBtn = document.createElement("button");
+      closeAllBtn.type = "button";
+      closeAllBtn.className = "ts-btn ts-btn--warning";
+      closeAllBtn.disabled = bulkBusy;
+      closeAllBtn.textContent = t(lang, "closeAll");
+      closeAllBtn.addEventListener(
+        "click",
+        () => void handleBulkSetOpen(false)
+      );
+
+      bulkBtns.append(openAllBtn, closeAllBtn);
+      bulkFieldset.appendChild(bulkBtns);
+      form.appendChild(bulkFieldset);
+
+      // GM Controls section
+      const gmFieldset = document.createElement("fieldset");
+      gmFieldset.className = "ts-section";
+      const gmLegend = document.createElement("legend");
+      gmLegend.className = "ts-legend";
+      gmLegend.textContent = t(lang, "gmControls");
+      gmFieldset.appendChild(gmLegend);
+
+      const bindingFields = [
+        ["doorToggle", "doorToggle"],
+        ["doorMenu", "doorMenu"],
+        ["windowSightToggle", "windowSight"],
+        ["windowMenu", "windowMenu"],
+        ["deleteOpening", "deleteOpening"],
+      ] as const;
+
+      for (const [field, labelKey] of bindingFields) {
+        gmFieldset.appendChild(
+          createSelectRow({
+            id: `ts-gm-${field}`,
+            name: field,
+            label: t(lang, labelKey),
+            value: gmControls[field],
+            items: BINDING_OPTIONS.map((opt) => ({
+              value: opt.value,
+              label: t(lang, opt.labelKey),
+            })),
+            onChange: (val) =>
+              updateGmControls({ [field]: val as ClickModifierBinding }),
+          })
+        );
+      }
+
+      gmFieldset.appendChild(
+        createSwitchRow({
+          id: "ts-double-click-delete",
+          name: "doubleClickDelete",
+          label: t(lang, "doubleClickToDelete"),
+          checked: gmControls.doubleClickDelete,
+          onChange: (checked) =>
+            updateGmControls({ doubleClickDelete: checked }),
+        })
+      );
+
+      const shortcutsSub = document.createElement("div");
+      shortcutsSub.className = "ts-legend";
+      shortcutsSub.textContent = t(lang, "toolShortcuts");
+      gmFieldset.appendChild(shortcutsSub);
+
+      const shortcutsGrid = document.createElement("div");
+      shortcutsGrid.className = "ts-grid-3";
+
+      for (const [field, labelKey] of [
+        ["doorShortcut", "door"],
+        ["windowShortcut", "window"],
+        ["lineShortcut", "line"],
+      ] as const) {
+        const cell = document.createElement("div");
+        cell.className = "ts-field";
+        const lbl = document.createElement("label");
+        lbl.className = "ts-field-label";
+        lbl.htmlFor = `ts-shortcut-${field}`;
+        lbl.textContent = t(lang, labelKey);
+
+        const inp = document.createElement("input");
+        inp.id = `ts-shortcut-${field}`;
+        inp.name = field;
+        inp.type = "text";
+        inp.maxLength = 1;
+        inp.autocomplete = "off";
+        inp.spellcheck = false;
+        inp.className = "ts-input ts-input--key";
+        inp.value = gmControls[field];
+        inp.addEventListener("input", () => {
+          const clean = sanitizeShortcut(inp.value, "");
+          inp.value = clean;
+          updateGmControls({ [field]: clean });
+        });
+
+        cell.append(lbl, inp);
+        shortcutsGrid.appendChild(cell);
+      }
+      gmFieldset.appendChild(shortcutsGrid);
+
+      if (findGmControlConflicts(gmControls).length > 0) {
+        const warn = document.createElement("div");
+        warn.className = "ts-warning-banner";
+        warn.setAttribute("role", "status");
+        warn.textContent = t(lang, "hotkeyConflictWarning");
+        gmFieldset.appendChild(warn);
+      }
+
+      form.appendChild(gmFieldset);
+    }
+
+    // Player Controls section
+    const playerFieldset = document.createElement("fieldset");
+    playerFieldset.className = "ts-section";
+    const playerLegend = document.createElement("legend");
+    playerLegend.className = "ts-legend";
+    playerLegend.textContent = t(lang, "playerControls");
+    playerFieldset.appendChild(playerLegend);
+
+    const clickRow = document.createElement("div");
+    clickRow.className = "ts-row";
+    const clickLabel = document.createElement("span");
+    clickLabel.id = "ts-click-mode-label";
+    clickLabel.className = "ts-label";
+    clickLabel.textContent = t(lang, "clickMode");
+
+    const clickSeg = document.createElement("div");
+    clickSeg.className = "ts-seg-group";
+    clickSeg.setAttribute("role", "group");
+    clickSeg.setAttribute("aria-labelledby", "ts-click-mode-label");
+
+    for (const [modeVal, modeKey] of [
+      ["single", "singleClick"],
+      ["double", "doubleClick"],
+    ] as const) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ts-seg-btn";
+      btn.textContent = t(lang, modeKey);
+      btn.setAttribute(
+        "aria-pressed",
+        playerControls.clickMode === modeVal ? "true" : "false"
+      );
+      btn.addEventListener("click", () =>
+        updatePlayerControls({ clickMode: modeVal })
+      );
+      clickSeg.appendChild(btn);
+    }
+    clickRow.append(clickLabel, clickSeg);
+    playerFieldset.appendChild(clickRow);
+
+    const quickRow = document.createElement("div");
+    quickRow.className = "ts-row";
+    const quickLbl = document.createElement("label");
+    quickLbl.className = "ts-label";
+    quickLbl.htmlFor = "ts-quick-interact-key";
+    quickLbl.textContent = t(lang, "quickInteractKey");
+
+    const quickInp = document.createElement("input");
+    quickInp.id = "ts-quick-interact-key";
+    quickInp.name = "quickInteractShortcut";
+    quickInp.type = "text";
+    quickInp.maxLength = 1;
+    quickInp.autocomplete = "off";
+    quickInp.spellcheck = false;
+    quickInp.className = "ts-input ts-input--key-sm";
+    quickInp.value = playerControls.quickInteractShortcut;
+    quickInp.addEventListener("input", () => {
+      const clean = sanitizeShortcut(quickInp.value, "");
+      quickInp.value = clean;
+      updatePlayerControls({ quickInteractShortcut: clean });
+    });
+    quickRow.append(quickLbl, quickInp);
+    playerFieldset.appendChild(quickRow);
+    form.appendChild(playerFieldset);
+
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "ts-btn ts-btn--ghost";
+    resetBtn.textContent = t(lang, "resetDefaults");
+    resetBtn.addEventListener("click", () => {
+      gmControls = { ...DEFAULT_GM_CONTROLS };
+      playerControls = { ...DEFAULT_PLAYER_CONTROLS };
+      saveGmControls(gmControls);
+      savePlayerControls(playerControls);
+      notifySettingsChanged();
+      render();
+    });
+    form.appendChild(resetBtn);
+
+    container.appendChild(form);
+    rootEl!.replaceChildren(container);
+    syncActionHeight(container);
+  }
+
+  // Render synchronously on frame 1 from local cache before OBR ready completes.
+  render();
+
+  if (typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(() => {
+      const first = rootEl.firstElementChild;
+      if (first instanceof HTMLElement) {
+        syncActionHeight(first);
+      }
+    });
+    observer.observe(rootEl);
+  }
+
+  if (!OBR.isAvailable) {
+    return;
+  }
+
+  OBR.onReady(() => {
+    void OBR.theme.getTheme().then(applyObrTheme);
+    OBR.theme.onChange(applyObrTheme);
+
+    void Promise.all([OBR.player.getRole(), OBR.room.getMetadata()]).then(
+      ([actualRole, meta]) => {
+        role = actualRole;
+        roomSettings = readRoomSettings(meta);
+        render();
+      }
+    );
+
+    OBR.player.onChange((player) => {
+      if (player.role !== role) {
+        role = player.role;
+        render();
+      }
+    });
+
+    OBR.room.onMetadataChange((meta) => {
+      roomSettings = readRoomSettings(meta);
+      render();
+    });
+  });
+}
+
+initSettings();

@@ -9,8 +9,16 @@ export class Patcher {
   private ready = false;
   private pending: Promise<void> = Promise.resolve();
 
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   setReady(ready: boolean) {
     this.ready = ready;
+    if (!ready) {
+      this.additions = [];
+      this.deletions = [];
+      this.updates.clear();
+      return;
+    }
+    void this.submitChanges();
   }
 
   whenSubmitted(): Promise<void> {
@@ -36,7 +44,21 @@ export class Patcher {
     }
   }
 
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   submitChanges(): Promise<void> {
+    // Buffer staged mutations until the scene is ready instead of draining and dropping them.
+    if (!this.ready) {
+      return this.pending;
+    }
+
+    if (
+      this.deletions.length === 0 &&
+      this.additions.length === 0 &&
+      this.updates.size === 0
+    ) {
+      return this.pending;
+    }
+
     const deletions = this.deletions;
     const additions = this.additions;
     const updates = new Map(this.updates);
@@ -44,18 +66,13 @@ export class Patcher {
     this.additions = [];
     this.updates.clear();
 
-    if (
-      deletions.length === 0 &&
-      additions.length === 0 &&
-      updates.size === 0
-    ) {
-      return this.pending;
+    const deletionSet = new Set(deletions);
+    for (const id of deletionSet) {
+      updates.delete(id);
     }
 
     this.pending = this.pending.then(async () => {
-      if (deletions.length > 0 && this.ready) {
-        await OBR.scene.local.deleteItems(deletions);
-      }
+      // Execute barrier-first: add new items, update existing items, then delete obsolete items.
       if (additions.length > 0 && this.ready) {
         await OBR.scene.local.addItems(additions);
       }
@@ -70,6 +87,9 @@ export class Patcher {
             }
           }
         });
+      }
+      if (deletions.length > 0 && this.ready) {
+        await OBR.scene.local.deleteItems(deletions);
       }
     });
 

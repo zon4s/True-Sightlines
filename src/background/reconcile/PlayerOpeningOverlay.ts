@@ -7,16 +7,15 @@ import OBR, {
   Vector2,
 } from "@owlbear-rodeo/sdk";
 import { Opening } from "../../types/Opening";
-import { LightConfig } from "../../types/LightConfig";
 import { getPluginId } from "../../util/getPluginId";
-import { getMetadata } from "../../util/getMetadata";
 import {
+  getAllowedDirectionVector,
   getVisibleLights,
   isOpeningVisibleToLights,
-  LightSource,
 } from "../util/Geometry";
 import { getOpeningBillboardImage } from "../util/openingVisuals";
-import { Reconciler } from "./Reconciler";
+import { extractSceneLights } from "../util/playerTokens";
+import { Reconciler, ReconcileSummary } from "./Reconciler";
 import { OpeningReactor } from "./reactors/OpeningReactor";
 import { WallReactor } from "./reactors/WallReactor";
 
@@ -26,6 +25,8 @@ export interface PlayerOpeningHandle {
   openingId: string;
   opening: Opening;
   worldCenter: Vector2;
+  worldEndpoints: [Vector2, Vector2] | null;
+  allowedDir?: Vector2;
   imageUrl: string;
   visible: boolean;
 }
@@ -37,13 +38,25 @@ interface BillboardPatch {
   visible: boolean;
 }
 
+interface OptimisticOverride {
+  opening: Opening;
+  expiresAt: number;
+}
+
+const OPTIMISTIC_TTL_MS = 1200;
+
 export class PlayerOpeningOverlay {
   private reconciler: Reconciler;
   private openingReactor: OpeningReactor;
   private wallReactor: WallReactor;
   private handlesByOpeningKey: Map<string, PlayerOpeningHandle> = new Map();
   private handlesByBillboardId: Map<string, PlayerOpeningHandle> = new Map();
+  private optimisticOverrides: Map<string, OptimisticOverride> = new Map();
   private unsubscribeReconcile: (() => void) | null = null;
+  private syncChain: Promise<void> = Promise.resolve();
+  private pendingSyncItems: Item[] | null = null;
+  private syncScheduled = false;
+  private generation = 0;
   private active = false;
 
   constructor(reconciler: Reconciler) {
@@ -59,30 +72,48 @@ export class PlayerOpeningOverlay {
     this.wallReactor = wallReactor;
   }
 
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   start(): void {
     if (this.active) {
       return;
     }
     this.active = true;
-    this.unsubscribeReconcile = this.reconciler.onAfterReconcile((items) => {
-      void this.sync(items);
-    });
-    void this.sync(this.reconciler.getItems());
+    const gen = ++this.generation;
+    this.unsubscribeReconcile = this.reconciler.onAfterReconcile(
+      (items, summary) => {
+        if (!this.shouldSyncForSummary(summary)) {
+          return;
+        }
+        this.scheduleSync(items, gen);
+      }
+    );
+    this.scheduleSync(this.reconciler.getItems(), gen);
   }
 
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   stop(): void {
     if (!this.active) {
       return;
     }
     this.active = false;
+    this.generation++;
+    this.pendingSyncItems = null;
+    this.syncScheduled = false;
     this.unsubscribeReconcile?.();
     this.unsubscribeReconcile = null;
-    const toDelete = [...this.handlesByBillboardId.keys()];
-    this.handlesByOpeningKey.clear();
-    this.handlesByBillboardId.clear();
-    if (toDelete.length > 0 && this.reconciler.isReady()) {
-      void OBR.scene.local.deleteItems(toDelete);
-    }
+    this.optimisticOverrides.clear();
+
+    this.syncChain = this.syncChain.then(async () => {
+      if (this.active) {
+        return;
+      }
+      const toDelete = [...this.handlesByBillboardId.keys()];
+      this.handlesByOpeningKey.clear();
+      this.handlesByBillboardId.clear();
+      if (toDelete.length > 0 && this.reconciler.isReady()) {
+        await OBR.scene.local.deleteItems(toDelete);
+      }
+    });
   }
 
   getHandleByBillboardId(billboardId: string): PlayerOpeningHandle | null {
@@ -100,60 +131,91 @@ export class PlayerOpeningOverlay {
     return result;
   }
 
-  private extractLights(items: Item[]): LightSource[] {
-    const lights: LightSource[] = [];
-    for (const item of items) {
-      if (!item.visible || !(getPluginId("light") in item.metadata)) {
-        continue;
-      }
-      const config = getMetadata<LightConfig>(
-        item.metadata,
-        getPluginId("light"),
-        {}
-      );
-      const lightType = config.lightType ?? "PRIMARY";
-      const outerAngle = config.outerAngle ?? 360;
-      lights.push({
-        id: item.id,
-        position: item.position,
-        attenuationRadius: config.attenuationRadius ?? 12 * 150,
-        outerAngle,
-        rotation: item.rotation + (config.rotation ?? 0),
-        lightType,
-      });
-
-      // Match SelfLightReactor: angled primary lights have a short 360-degree self-aura
-      if (lightType === "PRIMARY" && outerAngle !== 360) {
-        lights.push({
-          id: `${item.id}:self`,
-          position: item.position,
-          attenuationRadius: 75,
-          outerAngle: 360,
-          rotation: 0,
-          lightType: "PRIMARY",
-        });
-      }
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+  applyOptimisticOpening(
+    wallId: string,
+    openingId: string,
+    nextOpening: Opening
+  ): void {
+    if (!this.active || !this.reconciler.isReady()) {
+      return;
     }
-    return lights;
+    const key = `${wallId}:${openingId}`;
+    const handle = this.handlesByOpeningKey.get(key);
+    if (!handle) {
+      return;
+    }
+    this.optimisticOverrides.set(key, {
+      opening: nextOpening,
+      expiresAt: Date.now() + OPTIMISTIC_TTL_MS,
+    });
+    const nextUrl = getOpeningBillboardImage(nextOpening, "PLAYER").url;
+    handle.opening = nextOpening;
+    if (handle.imageUrl === nextUrl) {
+      return;
+    }
+    handle.imageUrl = nextUrl;
+    const gen = this.generation;
+    const billboardId = handle.billboardId;
+    this.syncChain = this.syncChain.then(async () => {
+      if (!this.active || gen !== this.generation || !this.reconciler.isReady()) {
+        return;
+      }
+      await OBR.scene.local.updateItems([billboardId], (drafts) => {
+        const item = drafts[0];
+        if (item && isBillboard(item) && item.image.url !== nextUrl) {
+          item.image.url = nextUrl;
+        }
+      });
+    });
   }
 
-  private async sync(items: Item[]): Promise<void> {
-    if (!this.active || !this.reconciler.isReady()) {
+  private shouldSyncForSummary(summary: ReconcileSummary): boolean {
+    return (
+      summary.lightsChanged ||
+      summary.openingsChanged ||
+      summary.wallsChanged ||
+      summary.sceneReset
+    );
+  }
+
+  private scheduleSync(items: Item[], gen: number): void {
+    this.pendingSyncItems = items;
+    if (this.syncScheduled) {
+      return;
+    }
+    this.syncScheduled = true;
+    this.syncChain = this.syncChain.then(async () => {
+      this.syncScheduled = false;
+      const latest = this.pendingSyncItems;
+      this.pendingSyncItems = null;
+      if (!latest || !this.active || gen !== this.generation) {
+        return;
+      }
+      await this.sync(latest, gen);
+    });
+  }
+
+  private async sync(items: Item[], gen: number): Promise<void> {
+    if (!this.active || gen !== this.generation || !this.reconciler.isReady()) {
       return;
     }
 
     const opaqueSegments = this.wallReactor.getVisionSegments();
+    const visionIndex = this.wallReactor.getVisionIndex();
     const activeLights = getVisibleLights(
-      this.extractLights(items),
-      opaqueSegments
+      extractSceneLights(items),
+      opaqueSegments,
+      visionIndex
     );
 
+    const now = Date.now();
     const activeNonSecretKeys = new Set<string>();
     const toAdd: Billboard[] = [];
     const toUpdate: BillboardPatch[] = [];
 
     for (const comp of this.openingReactor.getOpenings()) {
-      const opening = comp.base;
+      let opening = comp.base;
       if (opening.secret || !comp.worldCenter || !comp.worldNormal) {
         continue;
       }
@@ -161,19 +223,37 @@ export class PlayerOpeningOverlay {
       const key = `${comp.wallId}:${opening.id}`;
       activeNonSecretKeys.add(key);
 
+      const override = this.optimisticOverrides.get(key);
+      if (override) {
+        if (
+          now >= override.expiresAt ||
+          (override.opening.open === opening.open &&
+            override.opening.passable === opening.passable)
+        ) {
+          this.optimisticOverrides.delete(key);
+        } else {
+          opening = override.opening;
+        }
+      }
+
+      const allowedDir = getAllowedDirectionVector(
+        comp.worldNormal,
+        opening.direction
+      );
       const visible = isOpeningVisibleToLights(
         comp.worldCenter,
         comp.worldNormal,
         comp.wallStrokeWidth,
         activeLights,
-        opaqueSegments
+        opaqueSegments,
+        allowedDir,
+        visionIndex
       );
 
       const image = getOpeningBillboardImage(opening, "PLAYER");
       const existing = this.handlesByOpeningKey.get(key);
 
       if (!existing) {
-        // Defer creating a local billboard until first spotted to avoid loading unused hidden icons
         if (!visible) {
           continue;
         }
@@ -200,6 +280,8 @@ export class PlayerOpeningOverlay {
           openingId: opening.id,
           opening,
           worldCenter: comp.worldCenter,
+          worldEndpoints: comp.worldEndpoints,
+          allowedDir,
           imageUrl: image.url,
           visible: true,
         };
@@ -215,6 +297,8 @@ export class PlayerOpeningOverlay {
 
         existing.opening = opening;
         existing.worldCenter = comp.worldCenter;
+        existing.worldEndpoints = comp.worldEndpoints;
+        existing.allowedDir = allowedDir;
         existing.imageUrl = image.url;
         existing.visible = visible;
 
@@ -229,23 +313,23 @@ export class PlayerOpeningOverlay {
       }
     }
 
-    // Delete billboards for removed or newly hidden secret openings immediately
     const toDelete: string[] = [];
     for (const [key, handle] of this.handlesByOpeningKey.entries()) {
       if (!activeNonSecretKeys.has(key)) {
         toDelete.push(handle.billboardId);
         this.handlesByOpeningKey.delete(key);
         this.handlesByBillboardId.delete(handle.billboardId);
+        this.optimisticOverrides.delete(key);
       }
     }
 
-    if (toDelete.length > 0) {
+    if (toDelete.length > 0 && this.active && gen === this.generation) {
       await OBR.scene.local.deleteItems(toDelete);
     }
-    if (toAdd.length > 0) {
+    if (toAdd.length > 0 && this.active && gen === this.generation) {
       await OBR.scene.local.addItems(toAdd);
     }
-    if (toUpdate.length > 0) {
+    if (toUpdate.length > 0 && this.active && gen === this.generation) {
       const updateMap = new Map(toUpdate.map((u) => [u.id, u]));
       await OBR.scene.local.updateItems([...updateMap.keys()], (drafts) => {
         for (const item of drafts) {

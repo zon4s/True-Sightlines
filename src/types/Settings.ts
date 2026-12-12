@@ -1,6 +1,8 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import { Metadata } from "@owlbear-rodeo/sdk";
 import { getPluginId } from "../util/getPluginId";
+import { isPlainObject } from "../util/isPlainObject";
+import { safeGetStorageItem, safeSetStorageItem } from "../util/storage";
 
 export type Language = "en" | "ru";
 export type UserLanguagePref = "room" | Language;
@@ -97,77 +99,106 @@ export function sanitizeShortcut(value: unknown, fallback: string): string {
 
 export function readRoomSettings(metadata: Metadata): RoomSettings {
   const raw = metadata[ROOM_SETTINGS_KEY];
-  if (typeof raw !== "object" || raw === null) {
+  if (!isPlainObject(raw)) {
     return { ...DEFAULT_ROOM_SETTINGS };
   }
-  const obj = raw as Record<string, unknown>;
   return {
     interactionDistanceEnabled:
-      typeof obj.interactionDistanceEnabled === "boolean"
-        ? obj.interactionDistanceEnabled
+      typeof raw.interactionDistanceEnabled === "boolean"
+        ? raw.interactionDistanceEnabled
         : DEFAULT_ROOM_SETTINGS.interactionDistanceEnabled,
-    interactionDistanceFt: sanitizeDistanceFt(obj.interactionDistanceFt),
-    defaultLanguage: isLanguage(obj.defaultLanguage)
-      ? obj.defaultLanguage
+    interactionDistanceFt: sanitizeDistanceFt(raw.interactionDistanceFt),
+    defaultLanguage: isLanguage(raw.defaultLanguage)
+      ? raw.defaultLanguage
       : DEFAULT_ROOM_SETTINGS.defaultLanguage,
   };
 }
 
 export function parseGmControls(raw: unknown): GmControlsSettings {
-  if (typeof raw !== "object" || raw === null) {
+  if (!isPlainObject(raw)) {
     return { ...DEFAULT_GM_CONTROLS };
   }
-  const obj = raw as Record<string, unknown>;
   return {
-    doorToggle: isClickModifierBinding(obj.doorToggle)
-      ? obj.doorToggle
+    doorToggle: isClickModifierBinding(raw.doorToggle)
+      ? raw.doorToggle
       : DEFAULT_GM_CONTROLS.doorToggle,
-    doorMenu: isClickModifierBinding(obj.doorMenu)
-      ? obj.doorMenu
+    doorMenu: isClickModifierBinding(raw.doorMenu)
+      ? raw.doorMenu
       : DEFAULT_GM_CONTROLS.doorMenu,
-    windowMenu: isClickModifierBinding(obj.windowMenu)
-      ? obj.windowMenu
+    windowMenu: isClickModifierBinding(raw.windowMenu)
+      ? raw.windowMenu
       : DEFAULT_GM_CONTROLS.windowMenu,
-    windowSightToggle: isClickModifierBinding(obj.windowSightToggle)
-      ? obj.windowSightToggle
+    windowSightToggle: isClickModifierBinding(raw.windowSightToggle)
+      ? raw.windowSightToggle
       : DEFAULT_GM_CONTROLS.windowSightToggle,
-    deleteOpening: isClickModifierBinding(obj.deleteOpening)
-      ? obj.deleteOpening
+    deleteOpening: isClickModifierBinding(raw.deleteOpening)
+      ? raw.deleteOpening
       : DEFAULT_GM_CONTROLS.deleteOpening,
     doubleClickDelete:
-      typeof obj.doubleClickDelete === "boolean"
-        ? obj.doubleClickDelete
+      typeof raw.doubleClickDelete === "boolean"
+        ? raw.doubleClickDelete
         : DEFAULT_GM_CONTROLS.doubleClickDelete,
     doorShortcut: sanitizeShortcut(
-      obj.doorShortcut,
+      raw.doorShortcut,
       DEFAULT_GM_CONTROLS.doorShortcut
     ),
     windowShortcut: sanitizeShortcut(
-      obj.windowShortcut,
+      raw.windowShortcut,
       DEFAULT_GM_CONTROLS.windowShortcut
     ),
     lineShortcut: sanitizeShortcut(
-      obj.lineShortcut,
+      raw.lineShortcut,
       DEFAULT_GM_CONTROLS.lineShortcut
     ),
   };
 }
 
 export function parsePlayerControls(raw: unknown): PlayerControlsSettings {
-  if (typeof raw !== "object" || raw === null) {
+  if (!isPlainObject(raw)) {
     return { ...DEFAULT_PLAYER_CONTROLS };
   }
-  const obj = raw as Record<string, unknown>;
   return {
     clickMode:
-      obj.clickMode === "double" || obj.clickMode === "single"
-        ? obj.clickMode
+      raw.clickMode === "double" || raw.clickMode === "single"
+        ? raw.clickMode
         : DEFAULT_PLAYER_CONTROLS.clickMode,
     quickInteractShortcut: sanitizeShortcut(
-      obj.quickInteractShortcut,
+      raw.quickInteractShortcut,
       DEFAULT_PLAYER_CONTROLS.quickInteractShortcut
     ),
   };
+}
+
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+export function findGmControlConflicts(gm: GmControlsSettings): string[] {
+  const conflicts: string[] = [];
+
+  if (
+    gm.doorToggle === gm.doorMenu ||
+    gm.doorToggle === gm.deleteOpening ||
+    gm.doorMenu === gm.deleteOpening
+  ) {
+    conflicts.push("doorBindings");
+  }
+
+  if (
+    gm.windowSightToggle === gm.windowMenu ||
+    gm.windowSightToggle === gm.deleteOpening ||
+    gm.windowMenu === gm.deleteOpening
+  ) {
+    conflicts.push("windowBindings");
+  }
+
+  const shortcuts = [
+    gm.doorShortcut,
+    gm.windowShortcut,
+    gm.lineShortcut,
+  ].filter((s) => s.length > 0);
+  if (new Set(shortcuts).size !== shortcuts.length) {
+    conflicts.push("toolShortcuts");
+  }
+
+  return conflicts;
 }
 
 export function parseUserLanguagePref(raw: unknown): UserLanguagePref {
@@ -209,60 +240,44 @@ export function matchesMouseBinding(
   }
 }
 
-// Local storage helpers guarded for SSR/test environments
+// Local storage helpers guarded for cross-origin iframes and SSR/test environments
 
 export function loadGmControls(): GmControlsSettings {
-  if (typeof localStorage === "undefined") {
+  const raw = safeGetStorageItem(GM_CONTROLS_STORAGE_KEY);
+  if (!raw) {
     return { ...DEFAULT_GM_CONTROLS };
   }
   try {
-    const raw = localStorage.getItem(GM_CONTROLS_STORAGE_KEY);
-    return raw ? parseGmControls(JSON.parse(raw)) : { ...DEFAULT_GM_CONTROLS };
+    return parseGmControls(JSON.parse(raw));
   } catch {
     return { ...DEFAULT_GM_CONTROLS };
   }
 }
 
 export function saveGmControls(settings: GmControlsSettings): void {
-  if (typeof localStorage === "undefined") {
-    return;
-  }
-  localStorage.setItem(GM_CONTROLS_STORAGE_KEY, JSON.stringify(settings));
+  safeSetStorageItem(GM_CONTROLS_STORAGE_KEY, JSON.stringify(settings));
 }
 
 export function loadPlayerControls(): PlayerControlsSettings {
-  if (typeof localStorage === "undefined") {
+  const raw = safeGetStorageItem(PLAYER_CONTROLS_STORAGE_KEY);
+  if (!raw) {
     return { ...DEFAULT_PLAYER_CONTROLS };
   }
   try {
-    const raw = localStorage.getItem(PLAYER_CONTROLS_STORAGE_KEY);
-    return raw
-      ? parsePlayerControls(JSON.parse(raw))
-      : { ...DEFAULT_PLAYER_CONTROLS };
+    return parsePlayerControls(JSON.parse(raw));
   } catch {
     return { ...DEFAULT_PLAYER_CONTROLS };
   }
 }
 
 export function savePlayerControls(settings: PlayerControlsSettings): void {
-  if (typeof localStorage === "undefined") {
-    return;
-  }
-  localStorage.setItem(PLAYER_CONTROLS_STORAGE_KEY, JSON.stringify(settings));
+  safeSetStorageItem(PLAYER_CONTROLS_STORAGE_KEY, JSON.stringify(settings));
 }
 
 export function loadUserLanguagePref(): UserLanguagePref {
-  if (typeof localStorage === "undefined") {
-    return "room";
-  }
-  return parseUserLanguagePref(
-    localStorage.getItem(USER_LANGUAGE_STORAGE_KEY)
-  );
+  return parseUserLanguagePref(safeGetStorageItem(USER_LANGUAGE_STORAGE_KEY));
 }
 
 export function saveUserLanguagePref(pref: UserLanguagePref): void {
-  if (typeof localStorage === "undefined") {
-    return;
-  }
-  localStorage.setItem(USER_LANGUAGE_STORAGE_KEY, pref);
+  safeSetStorageItem(USER_LANGUAGE_STORAGE_KEY, pref);
 }

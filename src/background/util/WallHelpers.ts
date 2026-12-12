@@ -6,7 +6,7 @@ import { Drawing } from "../../types/Drawing";
 import { Opening } from "../../types/Opening";
 import { PathHelpers } from "./PathHelpers";
 import { boundsOverlap } from "./Geometry";
-import { AABB, computePointsBounds, mergeBounds, transformPointArray } from "./wallTransform";
+import { AABB, mergeBounds, transformPointArray } from "./wallTransform";
 
 export interface OpeningComponent {
   base: Opening;
@@ -20,7 +20,8 @@ export interface OpeningComponent {
 }
 
 export class WallHelpers {
-  static drawingToBaseWorldPolylines(
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+  static computeBaseLocalPolylines(
     drawing: Drawing,
     CanvasKit: CanvasKit,
     sampleDistance = 10
@@ -45,75 +46,52 @@ export class WallHelpers {
       skPath.delete();
     }
 
-    const lines = PathHelpers.commandsToPolylines(
-      CanvasKit,
-      commands,
-      sampleDistance
-    );
-    const transform = MathM.fromItem(drawing);
-    return lines.map((poly) => transformPointArray(transform, poly));
+    return PathHelpers.commandsToPolylines(CanvasKit, commands, sampleDistance);
   }
 
-  // Subtracts matching openings in world space and returns both local and world polylines
-  static drawingToPolylines(
+  // Subtracts matching openings belonging to this drawing and returns local and world polylines
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+  static subtractOpeningsFromPolylines(
     drawing: Drawing,
+    baseLocalPolylines: Vector2[][],
+    drawingWorldBounds: AABB | null,
     CanvasKit: CanvasKit,
-    openings: OpeningComponent[],
+    wallOpenings: OpeningComponent[],
     shouldSubtract: (opening: Opening) => boolean,
     sampleDistance = 10
   ): { localPolylines: Vector2[][]; worldPolylines: Vector2[][] } {
-    const skPath = PathHelpers.drawingToSkPath(drawing, CanvasKit);
-    if (!skPath) {
+    if (baseLocalPolylines.length === 0) {
       return { localPolylines: [], worldPolylines: [] };
     }
 
-    let commands;
-    try {
-      skPath.stroke({
-        cap: isShape(drawing)
-          ? CanvasKit.StrokeCap.Square
-          : CanvasKit.StrokeCap.Round,
-        join: isShape(drawing)
-          ? CanvasKit.StrokeJoin.Miter
-          : CanvasKit.StrokeJoin.Round,
-        width: drawing.style.strokeWidth,
-      });
-      commands = PathHelpers.skPathToPathCommands(skPath);
-    } finally {
-      skPath.delete();
-    }
-
-    const lines = PathHelpers.commandsToPolylines(
-      CanvasKit,
-      commands,
-      sampleDistance
+    const transform = MathM.fromItem(drawing);
+    const matchingToSubtract = wallOpenings.filter(
+      (op) => op.wallId === drawing.id && shouldSubtract(op.base)
     );
+
+    if (matchingToSubtract.length === 0) {
+      const worldPolylines = baseLocalPolylines.map((poly) =>
+        transformPointArray(transform, poly)
+      );
+      return { localPolylines: baseLocalPolylines, worldPolylines };
+    }
 
     const skLines = new CanvasKit.Path();
     try {
-      for (const polyline of lines) {
+      for (const polyline of baseLocalPolylines) {
         skLines.addPoly(
           polyline.flatMap((p) => [p.x, p.y]),
           true
         );
       }
 
-      const transform = MathM.fromItem(drawing);
       skLines.transform(...transform);
 
-      // Compute world bounds once for fast opening rejection
-      let drawingBounds: AABB | null = null;
-      const worldTemp = transformPointArray(transform, lines.flat());
-      drawingBounds = computePointsBounds(worldTemp);
-
-      for (const opening of openings) {
-        if (!shouldSubtract(opening.base)) {
-          continue;
-        }
+      for (const opening of matchingToSubtract) {
         if (
-          drawingBounds &&
+          drawingWorldBounds &&
           opening.worldBounds &&
-          !boundsOverlap(drawingBounds, opening.worldBounds, 2)
+          !boundsOverlap(drawingWorldBounds, opening.worldBounds, 2)
         ) {
           continue;
         }
@@ -127,18 +105,40 @@ export class WallHelpers {
         sampleDistance
       );
 
-      skLines.transform(...MathM.inverse(transform));
-      const localCommands = PathHelpers.skPathToPathCommands(skLines);
-      const localPolylines = PathHelpers.commandsToPolylines(
-        CanvasKit,
-        localCommands,
-        sampleDistance
+      const invTransform = MathM.inverse(transform);
+      const localPolylines = worldPolylines.map((poly) =>
+        transformPointArray(invTransform, poly)
       );
 
       return { localPolylines, worldPolylines };
     } finally {
       skLines.delete();
     }
+  }
+
+  // Convenience wrapper kept for callers/tests without pre-cached base polylines
+  static drawingToPolylines(
+    drawing: Drawing,
+    CanvasKit: CanvasKit,
+    openings: OpeningComponent[],
+    shouldSubtract: (opening: Opening) => boolean,
+    sampleDistance = 10
+  ): { localPolylines: Vector2[][]; worldPolylines: Vector2[][] } {
+    const baseLocal = WallHelpers.computeBaseLocalPolylines(
+      drawing,
+      CanvasKit,
+      sampleDistance
+    );
+    const bounds = WallHelpers.computeDrawingWorldBounds(drawing, CanvasKit);
+    return WallHelpers.subtractOpeningsFromPolylines(
+      drawing,
+      baseLocal,
+      bounds,
+      CanvasKit,
+      openings,
+      shouldSubtract,
+      sampleDistance
+    );
   }
 
   static computeDrawingWorldBounds(

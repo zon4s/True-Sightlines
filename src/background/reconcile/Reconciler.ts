@@ -4,14 +4,48 @@ import { Patcher } from "./Patcher";
 import { Reactor } from "./Reactor";
 import OBR, { Item } from "@owlbear-rodeo/sdk";
 import { CanvasKit } from "canvaskit-wasm";
+import { LightReactor } from "./reactors/LightReactor";
+import { OpeningReactor } from "./reactors/OpeningReactor";
+import { SelfLightReactor } from "./reactors/SelfLightReactor";
+import { WallReactor } from "./reactors/WallReactor";
+
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+export interface ReconcileSummary {
+  lightsChanged: boolean;
+  openingsChanged: boolean;
+  wallsChanged: boolean;
+  tokensChanged: boolean;
+  sceneReset: boolean;
+}
+
+function isTokenItem(item: Item): boolean {
+  return item.layer === "CHARACTER" || item.layer === "MOUNT";
+}
+
+function hasTokenChanged(prev: Item, next: Item): boolean {
+  return (
+    prev.position.x !== next.position.x ||
+    prev.position.y !== next.position.y ||
+    prev.rotation !== next.rotation ||
+    prev.scale.x !== next.scale.x ||
+    prev.scale.y !== next.scale.y ||
+    prev.visible !== next.visible ||
+    prev.createdUserId !== next.createdUserId ||
+    prev.lastModifiedUserId !== next.lastModifiedUserId ||
+    prev.lastModified !== next.lastModified
+  );
+}
 
 export class Reconciler {
   CanvasKit: CanvasKit;
   private reactors: Reactor[] = [];
   private prevItems: Map<string, Item> = new Map();
-  private afterReconcileListeners: Set<(items: Item[]) => void> = new Set();
+  private afterReconcileListeners: Set<
+    (items: Item[], summary: ReconcileSummary) => void
+  > = new Set();
   private subscriptions: VoidFunction[] = [];
   private ready = false;
+  private sceneGeneration = 0;
   private role: "GM" | "PLAYER" = "PLAYER";
 
   patcher: Patcher = new Patcher();
@@ -26,6 +60,7 @@ export class Reconciler {
   }
 
   delete() {
+    this.sceneGeneration++;
     for (const unsubscribe of this.subscriptions) {
       unsubscribe();
     }
@@ -52,44 +87,105 @@ export class Reconciler {
     return this.role;
   }
 
-  onAfterReconcile(listener: (items: Item[]) => void): () => void {
+  onAfterReconcile(
+    listener: (items: Item[], summary: ReconcileSummary) => void
+  ): () => void {
     this.afterReconcileListeners.add(listener);
     return () => {
       this.afterReconcileListeners.delete(listener);
     };
   }
 
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   private handleSceneReady = (ready: boolean) => {
+    const gen = ++this.sceneGeneration;
     this.ready = ready;
     this.patcher.setReady(ready);
     if (ready) {
-      OBR.scene.items.getItems().then(this.reconcile);
+      void OBR.scene.items.getItems().then((items) => {
+        if (this.ready && gen === this.sceneGeneration) {
+          this.reconcile(items);
+        }
+      });
     } else {
       for (const reactor of this.reactors) {
         reactor.delete();
       }
       this.prevItems.clear();
-      this.patcher.submitChanges();
+      this.patcher.setReady(false);
+      const resetSummary: ReconcileSummary = {
+        lightsChanged: true,
+        openingsChanged: true,
+        wallsChanged: true,
+        tokensChanged: true,
+        sceneReset: true,
+      };
       for (const listener of this.afterReconcileListeners) {
-        listener([]);
+        listener([], resetSummary);
       }
     }
   };
 
+  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   private reconcile = (items: Item[]) => {
+    if (!this.ready) {
+      return;
+    }
+
+    const nextMap = new Map<string, Item>();
+    let tokensChanged = false;
+
+    for (const item of items) {
+      nextMap.set(item.id, item);
+      if (isTokenItem(item)) {
+        const prev = this.prevItems.get(item.id);
+        if (!prev || hasTokenChanged(prev, item)) {
+          tokensChanged = true;
+        }
+      }
+    }
+
+    const deletedPrevItems: Item[] = [];
+    for (const [id, prev] of this.prevItems.entries()) {
+      if (!nextMap.has(id)) {
+        deletedPrevItems.push(prev);
+        if (isTokenItem(prev)) {
+          tokensChanged = true;
+        }
+      }
+    }
+
+    let lightsChanged = false;
+    let openingsChanged = false;
+    let wallsChanged = false;
+
     for (const reactor of this.reactors) {
-      this.processReactor(reactor, items);
+      const changed = this.processReactor(reactor, items, deletedPrevItems);
+      if (!changed) {
+        continue;
+      }
+      if (reactor instanceof LightReactor || reactor instanceof SelfLightReactor) {
+        lightsChanged = true;
+      } else if (reactor instanceof OpeningReactor) {
+        openingsChanged = true;
+      } else if (reactor instanceof WallReactor) {
+        wallsChanged = true;
+      }
     }
 
     this.patcher.submitChanges();
+    this.prevItems = nextMap;
 
-    this.prevItems.clear();
-    for (const item of items) {
-      this.prevItems.set(item.id, item);
-    }
+    const summary: ReconcileSummary = {
+      lightsChanged,
+      openingsChanged,
+      wallsChanged,
+      tokensChanged,
+      sceneReset: false,
+    };
 
     for (const listener of this.afterReconcileListeners) {
-      listener(items);
+      listener(items, summary);
     }
   };
 
@@ -124,12 +220,15 @@ export class Reconciler {
     return (this.reactors.find((r) => r instanceof reactor) as R) ?? null;
   }
 
-  private processReactor(reactor: Reactor, items: Item[]) {
+  private processReactor(
+    reactor: Reactor,
+    items: Item[],
+    deletedPrevItems: Item[]
+  ): boolean {
     const added: Item[] = [];
     const deleted: Item[] = [];
     const updated: Item[] = [];
 
-    const deletedIds = new Set<string>([...this.prevItems.keys()]);
     for (const item of items) {
       if (reactor.filter(item)) {
         const prev = this.prevItems.get(item.id);
@@ -140,17 +239,21 @@ export class Reconciler {
         } else {
           added.push(item);
         }
-        deletedIds.delete(item.id);
+      } else if (reactor.has(item.id)) {
+        const prev = this.prevItems.get(item.id);
+        if (prev) {
+          deleted.push(prev);
+        }
       }
     }
 
-    for (const id of deletedIds) {
-      const prev = this.prevItems.get(id);
-      if (prev && reactor.filter(prev)) {
+    for (const prev of deletedPrevItems) {
+      if (reactor.has(prev.id)) {
         deleted.push(prev);
       }
     }
 
     reactor.process(added, deleted, updated);
+    return added.length > 0 || deleted.length > 0 || updated.length > 0;
   }
 }
