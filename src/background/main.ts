@@ -122,13 +122,13 @@ async function init(): Promise<void> {
   reconciler = new Reconciler(CanvasKitInstance);
   reconciler.setRole(currentRole);
   const openingReactor = new OpeningReactor(reconciler);
-  const wallReactor = new WallReactor(reconciler);
   reconciler.register(
     new LightReactor(reconciler),
     new SelfLightReactor(reconciler),
-    openingReactor,
-    wallReactor
+    openingReactor
   );
+  const wallReactor = new WallReactor(reconciler);
+  reconciler.register(wallReactor);
 
   playerOverlay = new PlayerOpeningOverlay(reconciler);
   playerInteraction = new PlayerInteractionController({

@@ -520,4 +520,55 @@ describe("Patcher, Reconciler, Overlay, Movement, and Broadcast", () => {
     stopBc();
     reconciler.delete();
   });
+
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-12)
+  it("requires OpeningReactor to be registered before constructing WallReactor and boots cleanly in main.ts order", async () => {
+    const brokenReconciler = new Reconciler(ck);
+    expect(() => new WallReactor(brokenReconciler)).toThrow(
+      "Unable to create WallReactor: OpeningReactor must exist"
+    );
+    brokenReconciler.delete();
+
+    const existingDoor = createOpening(
+      "door",
+      { distance: 40, index: 0 },
+      { distance: 100, index: 0 },
+      "existing-door"
+    );
+    const existingWall = buildLine()
+      .id("existing-wall")
+      .layer("FOG")
+      .startPosition({ x: 0, y: 0 })
+      .endPosition({ x: 160, y: 0 })
+      .strokeWidth(10)
+      .metadata({ [getPluginId("openings")]: [existingDoor] })
+      .build();
+
+    sdkHarness.getItems.mockResolvedValue([existingWall]);
+
+    const reconciler = new Reconciler(ck);
+    reconciler.setRole("GM");
+    const openingReactor = new OpeningReactor(reconciler);
+    reconciler.register(
+      new LightReactor(reconciler),
+      new SelfLightReactor(reconciler),
+      openingReactor
+    );
+    const wallReactor = new WallReactor(reconciler);
+    reconciler.register(wallReactor);
+
+    const overlay = new PlayerOpeningOverlay(reconciler);
+    const movement = new MovementController(reconciler);
+
+    sdkHarness.readyListeners[sdkHarness.readyListeners.length - 1](true);
+    await new Promise((r) => setTimeout(r, 0));
+    await reconciler.patcher.whenSubmitted();
+
+    expect(openingReactor.getOpenings()).toHaveLength(1);
+    expect(wallReactor.getVisionSegments().length).toBeGreaterThan(0);
+
+    overlay.stop();
+    movement.stop();
+    reconciler.delete();
+  });
 });
