@@ -37,10 +37,14 @@ import { createNumberInput, NumberInputControl } from "../ui/numberInput";
 import { getPluginId } from "../util/getPluginId";
 
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-12)
-const ICON_CHEVRON_DOWN: SvgIconSpec = {
-  viewBox: "0 0 24 24",
-  fill: "currentColor",
-  children: [{ tag: "path", attrs: { d: "M7 10l5 5 5-5z" } }],
+const ICON_CHEVRON_UP: SvgIconSpec = {
+  viewBox: "0 0 16 16",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: "1.75",
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+  children: [{ tag: "path", attrs: { d: "M4.5 9.5 8 6l3.5 3.5" } }],
 };
 
 const BINDING_OPTIONS: {
@@ -79,6 +83,7 @@ function initSettings(): void {
   let bulkBusy = false;
   let lastHeight = 0;
   let activeNumberControl: NumberInputControl | null = null;
+  let closeActiveDropdown: (() => void) | null = null;
 
   const commitRoomMetadata = debounce((next: RoomSettings) => {
     if (!OBR.isAvailable || role !== "GM") {
@@ -180,6 +185,7 @@ function initSettings(): void {
     }
   }
 
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-12)
   function createSelectRow(options: {
     id: string;
     name: string;
@@ -192,9 +198,12 @@ function initSettings(): void {
     const row = document.createElement("div");
     row.className = "ts-row";
 
-    const label = document.createElement("label");
+    const labelId = `${options.id}-label`;
+    const listId = `${options.id}-list`;
+
+    const label = document.createElement("span");
+    label.id = labelId;
     label.className = "ts-label";
-    label.htmlFor = options.id;
     label.textContent = options.label;
 
     const wrap = document.createElement("div");
@@ -202,23 +211,215 @@ function initSettings(): void {
       ? "ts-select-wrap ts-select-wrap--wide"
       : "ts-select-wrap";
 
-    const select = document.createElement("select");
-    select.id = options.id;
-    select.name = options.name;
-    select.className = "ts-select";
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.id = options.id;
+    trigger.className = "ts-select-trigger";
+    trigger.setAttribute("role", "combobox");
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.setAttribute("aria-controls", listId);
+    trigger.setAttribute("aria-labelledby", labelId);
+    trigger.dataset.name = options.name;
 
+    const currentItem =
+      options.items.find((item) => item.value === options.value) ??
+      options.items[0];
+    const valueSpan = document.createElement("span");
+    valueSpan.className = "ts-select-value";
+    valueSpan.textContent = currentItem?.label ?? "";
+
+    const chevron = createSvgIcon(ICON_CHEVRON_UP, "ts-select-chevron");
+    trigger.append(valueSpan, chevron);
+
+    const menu = document.createElement("div");
+    menu.id = listId;
+    menu.className = "ts-select-menu";
+    menu.setAttribute("role", "listbox");
+    menu.setAttribute("aria-labelledby", labelId);
+    menu.hidden = true;
+
+    const optionButtons: HTMLButtonElement[] = [];
     for (const item of options.items) {
-      const opt = document.createElement("option");
-      opt.value = item.value;
-      opt.textContent = item.label;
-      if (item.value === options.value) {
-        opt.selected = true;
-      }
-      select.appendChild(opt);
+      const optBtn = document.createElement("button");
+      optBtn.type = "button";
+      optBtn.className = "ts-select-option";
+      optBtn.setAttribute("role", "option");
+      optBtn.setAttribute(
+        "aria-selected",
+        item.value === options.value ? "true" : "false"
+      );
+      optBtn.dataset.value = item.value;
+      optBtn.textContent = item.label;
+      optBtn.addEventListener("click", () => {
+        const nextVal = item.value;
+        close();
+        trigger.focus();
+        if (nextVal !== options.value) {
+          options.onChange(nextVal);
+        }
+      });
+      optionButtons.push(optBtn);
+      menu.appendChild(optBtn);
     }
 
-    select.addEventListener("change", () => options.onChange(select.value));
-    wrap.append(select, createSvgIcon(ICON_CHEVRON_DOWN, "ts-select-chevron"));
+    let isOpen = false;
+
+    const onDocPointerDown = (event: PointerEvent) => {
+      const targetNode = event.target as Node | null;
+      if (targetNode && !wrap.contains(targetNode)) {
+        close();
+      }
+    };
+
+    const onDocKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+        trigger.focus();
+      } else if (event.key === "Tab") {
+        close();
+      }
+    };
+
+    const onViewportChange = (event: Event) => {
+      const targetNode = event.target as Node | null;
+      if (targetNode && menu.contains(targetNode)) {
+        return;
+      }
+      close();
+    };
+
+    const close = () => {
+      if (!isOpen) {
+        return;
+      }
+      isOpen = false;
+      menu.classList.remove("is-open");
+      menu.hidden = true;
+      trigger.setAttribute("aria-expanded", "false");
+      document.removeEventListener("pointerdown", onDocPointerDown, true);
+      document.removeEventListener("keydown", onDocKeyDown, true);
+      window.removeEventListener("scroll", onViewportChange, true);
+      window.removeEventListener("resize", onViewportChange);
+      if (closeActiveDropdown === close) {
+        closeActiveDropdown = null;
+      }
+    };
+
+    const open = (focusLast = false) => {
+      if (isOpen) {
+        return;
+      }
+      closeActiveDropdown?.();
+      isOpen = true;
+      closeActiveDropdown = close;
+
+      const rect = trigger.getBoundingClientRect();
+      menu.style.minWidth = `${Math.max(Math.round(rect.width), 132)}px`;
+      menu.style.top = "0px";
+      menu.style.left = "0px";
+      menu.hidden = false;
+      menu.classList.remove("is-open");
+
+      const menuWidth = menu.offsetWidth;
+      const menuHeight = menu.offsetHeight;
+      const left = Math.max(
+        8,
+        Math.min(rect.left, window.innerWidth - menuWidth - 8)
+      );
+      const spaceBelow = window.innerHeight - rect.bottom - 8;
+      const spaceAbove = rect.top - 8;
+      const openUpward = spaceBelow < menuHeight && spaceAbove > spaceBelow;
+
+      menu.dataset.placement = openUpward ? "top" : "bottom";
+      const top = openUpward
+        ? Math.max(8, rect.top - menuHeight - 4)
+        : Math.min(window.innerHeight - menuHeight - 8, rect.bottom + 4);
+
+      menu.style.left = `${Math.round(left)}px`;
+      menu.style.top = `${Math.round(top)}px`;
+      trigger.setAttribute("aria-expanded", "true");
+
+      document.addEventListener("pointerdown", onDocPointerDown, true);
+      document.addEventListener("keydown", onDocKeyDown, true);
+      window.addEventListener("scroll", onViewportChange, true);
+      window.addEventListener("resize", onViewportChange);
+
+      requestAnimationFrame(() => {
+        if (isOpen) {
+          menu.classList.add("is-open");
+        }
+      });
+
+      const selectedBtn =
+        optionButtons.find((b) => b.getAttribute("aria-selected") === "true") ??
+        (focusLast
+          ? optionButtons[optionButtons.length - 1]
+          : optionButtons[0]);
+      selectedBtn?.focus();
+    };
+
+    label.addEventListener("click", () => {
+      trigger.focus();
+      if (isOpen) {
+        close();
+      } else {
+        open();
+      }
+    });
+
+    trigger.addEventListener("click", () => {
+      if (isOpen) {
+        close();
+      } else {
+        open();
+      }
+    });
+
+    trigger.addEventListener("keydown", (event) => {
+      if (
+        event.key === "ArrowDown" ||
+        event.key === "Enter" ||
+        event.key === " "
+      ) {
+        event.preventDefault();
+        open(false);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        open(true);
+      }
+    });
+
+    menu.addEventListener("keydown", (event) => {
+      const currentIdx = optionButtons.indexOf(
+        document.activeElement as HTMLButtonElement
+      );
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        const nextIdx =
+          currentIdx < 0 ? 0 : (currentIdx + 1) % optionButtons.length;
+        optionButtons[nextIdx]?.focus();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        const prevIdx =
+          currentIdx <= 0 ? optionButtons.length - 1 : currentIdx - 1;
+        optionButtons[prevIdx]?.focus();
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        optionButtons[0]?.focus();
+      } else if (event.key === "End") {
+        event.preventDefault();
+        optionButtons[optionButtons.length - 1]?.focus();
+      } else if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        if (currentIdx >= 0) {
+          optionButtons[currentIdx].click();
+        }
+      }
+    });
+
+    wrap.append(trigger, menu);
     row.append(label, wrap);
     return row;
   }
@@ -270,6 +471,8 @@ function initSettings(): void {
   }
 
   function render(): void {
+    closeActiveDropdown?.();
+    closeActiveDropdown = null;
     activeNumberControl?.destroy();
     activeNumberControl = null;
 

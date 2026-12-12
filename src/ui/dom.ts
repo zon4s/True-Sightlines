@@ -34,7 +34,15 @@ export function applyObrTheme(theme: Theme): void {
 
   if (isSafeCssColor(theme.background.paper)) {
     root.setProperty("--ts-bg", theme.background.paper);
+  } else if (isSafeCssColor(theme.background.default)) {
+    root.setProperty("--ts-bg", theme.background.default);
   }
+  root.setProperty(
+    "--ts-bg-elevated",
+    isLight
+      ? "var(--ts-bg)"
+      : "color-mix(in srgb, var(--ts-bg) 86%, white)"
+  );
   if (isSafeCssColor(theme.text.primary)) {
     root.setProperty("--ts-text", theme.text.primary);
   }
