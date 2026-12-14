@@ -1,31 +1,89 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import { Math2, Vector2 } from "@owlbear-rodeo/sdk";
-import { Path as SkPath } from "canvaskit-wasm";
+
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+function sampleQuadratic(
+  p0: Vector2,
+  p1: Vector2,
+  p2: Vector2,
+  sampleDistance: number,
+  out: Vector2[]
+): void {
+  const chord = Math2.distance(p0, p1) + Math2.distance(p1, p2);
+  const steps = Math.max(2, Math.ceil(chord / Math.max(1, sampleDistance)));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    const x = u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x;
+    const y = u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y;
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      out.push({ x, y });
+    }
+  }
+}
+
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+function sampleCubic(
+  p0: Vector2,
+  p1: Vector2,
+  p2: Vector2,
+  p3: Vector2,
+  sampleDistance: number,
+  out: Vector2[]
+): void {
+  const chord =
+    Math2.distance(p0, p1) +
+    Math2.distance(p1, p2) +
+    Math2.distance(p2, p3);
+  const steps = Math.max(2, Math.ceil(chord / Math.max(1, sampleDistance)));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    const u2 = u * u;
+    const t2 = t * t;
+    const x =
+      u2 * u * p0.x +
+      3 * u2 * t * p1.x +
+      3 * u * t2 * p2.x +
+      t2 * t * p3.x;
+    const y =
+      u2 * u * p0.y +
+      3 * u2 * t * p1.y +
+      3 * u * t2 * p2.y +
+      t2 * t * p3.y;
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      out.push({ x, y });
+    }
+  }
+}
 
 export class CardinalSpline {
-  static addToSkPath(
-    skPath: SkPath,
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+  static samplePoints(
     p: Vector2[],
     tension = 0.5,
-    closed = true
-  ) {
+    closed = true,
+    sampleDistance = 10
+  ): Vector2[] {
     if (p.length === 0) {
-      return;
+      return [];
     }
 
-    skPath.moveTo(p[0].x, p[0].y);
+    const out: Vector2[] = [{ x: p[0].x, y: p[0].y }];
 
     if (tension !== 0 && p.length > 2) {
       const tensionPoints = this.getTensionPoints(p, tension, closed);
       const tensionLength = tensionPoints.length;
 
       if (!closed && tensionLength > 1) {
-        skPath.quadTo(
-          tensionPoints[0].x,
-          tensionPoints[0].y,
-          tensionPoints[1].x,
-          tensionPoints[1].y
+        sampleQuadratic(
+          out[out.length - 1],
+          tensionPoints[0],
+          tensionPoints[1],
+          sampleDistance,
+          out
         );
       }
 
@@ -33,34 +91,43 @@ export class CardinalSpline {
         const cp1 = tensionPoints[n];
         const cp2 = tensionPoints[n + 1];
         const point = tensionPoints[n + 2];
-        this.bezierCurveTo(
-          skPath,
-          cp1.x,
-          cp1.y,
-          cp2.x,
-          cp2.y,
-          point.x,
-          point.y
-        );
+        if (
+          this.allAreFinite([
+            cp1.x,
+            cp1.y,
+            cp2.x,
+            cp2.y,
+            point.x,
+            point.y,
+          ])
+        ) {
+          sampleCubic(
+            out[out.length - 1],
+            cp1,
+            cp2,
+            point,
+            sampleDistance,
+            out
+          );
+        }
       }
 
       if (!closed && tensionLength > 0) {
-        skPath.quadTo(
-          tensionPoints[tensionLength - 1].x,
-          tensionPoints[tensionLength - 1].y,
-          p[p.length - 1].x,
-          p[p.length - 1].y
+        sampleQuadratic(
+          out[out.length - 1],
+          tensionPoints[tensionLength - 1],
+          p[p.length - 1],
+          sampleDistance,
+          out
         );
       }
     } else {
       for (let n = 1; n < p.length; n++) {
-        skPath.lineTo(p[n].x, p[n].y);
+        out.push({ x: p[n].x, y: p[n].y });
       }
     }
 
-    if (closed) {
-      skPath.close();
-    }
+    return out;
   }
 
   private static allAreFinite(args: number[]) {
@@ -70,24 +137,6 @@ export class CardinalSpline {
       }
     }
     return true;
-  }
-
-  private static bezierCurveTo(
-    path: SkPath,
-    cp1x: number,
-    cp1y: number,
-    cp2x: number,
-    cp2y: number,
-    x: number,
-    y: number
-  ) {
-    if (!this.allAreFinite([cp1x, cp1y, cp2x, cp2y, x, y])) {
-      return;
-    }
-    if (path.isEmpty()) {
-      path.moveTo(cp1x, cp1y);
-    }
-    path.cubicTo(cp1x, cp1y, cp2x, cp2y, x, y);
   }
 
   static getTensionPoints(points: Vector2[], tension: number, closed: boolean) {

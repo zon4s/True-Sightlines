@@ -1,5 +1,6 @@
 // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-import { isImage, Item } from "@owlbear-rodeo/sdk";
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+import { isImage, Item, Vector2 } from "@owlbear-rodeo/sdk";
 import {
   DEFAULT_ATTENUATION_RADIUS,
   parseLightConfig,
@@ -8,8 +9,45 @@ import { LightSource, TokenReachProbe } from "./Geometry";
 
 const FEET_PER_METER = 3.28084;
 
-function isTokenLayer(layer: Item["layer"]): boolean {
+export function isTokenLayer(layer: Item["layer"]): boolean {
   return layer === "CHARACTER" || layer === "MOUNT";
+}
+
+export function computeTokenVisualCenter(
+  item: Item,
+  sceneGridDpi: number
+): Vector2 {
+  if (
+    item.layer !== "CHARACTER" ||
+    !isImage(item) ||
+    !item.grid?.dpi ||
+    item.grid.dpi <= 0
+  ) {
+    return { x: item.position.x, y: item.position.y };
+  }
+  const safeGridDpi =
+    Number.isFinite(sceneGridDpi) && sceneGridDpi > 0 ? sceneGridDpi : 150;
+  const offsetX = item.grid.offset?.x ?? item.image.width * 0.5;
+  const offsetY = item.grid.offset?.y ?? item.image.height * 0.5;
+  const dxLocal =
+    ((item.image.width * 0.5 - offsetX) / item.grid.dpi) *
+    safeGridDpi *
+    (item.scale?.x ?? 1);
+  const dyLocal =
+    ((item.image.height * 0.5 - offsetY) / item.grid.dpi) *
+    safeGridDpi *
+    (item.scale?.y ?? 1);
+
+  if (Math.abs(dxLocal) < 1e-4 && Math.abs(dyLocal) < 1e-4) {
+    return { x: item.position.x, y: item.position.y };
+  }
+  const rad = ((item.rotation ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: item.position.x + dxLocal * cos - dyLocal * sin,
+    y: item.position.y + dxLocal * sin + dyLocal * cos,
+  };
 }
 
 export function convertDistanceFtToPixels(
@@ -80,6 +118,22 @@ export function estimateTokenExcessRadiusPx(
   return Math.max(0, (maxCells - 1) * 0.5 * safeGridDpi);
 }
 
+export function estimateTokenCollisionRadiusPx(
+  item: Item,
+  gridDpi: number
+): number {
+  if (!isImage(item) || !item.grid?.dpi || item.grid.dpi <= 0) {
+    return 0;
+  }
+  const safeGridDpi = Number.isFinite(gridDpi) && gridDpi > 0 ? gridDpi : 150;
+  const widthCells =
+    (item.image.width / item.grid.dpi) * Math.abs(item.scale?.x ?? 1);
+  const heightCells =
+    (item.image.height / item.grid.dpi) * Math.abs(item.scale?.y ?? 1);
+  const minCells = Math.min(widthCells, heightCells);
+  return Math.max(0, (minCells - 1) * 0.5 * safeGridDpi);
+}
+
 export function resolvePlayerTokens(
   items: Item[],
   playerId: string | null,
@@ -122,7 +176,10 @@ export function resolvePlayerTokens(
   return fallbackPrimaryLit;
 }
 
-export function extractSceneLights(items: Item[]): LightSource[] {
+export function extractSceneLights(
+  items: Item[],
+  gridDpi = 150
+): LightSource[] {
   const lights: LightSource[] = [];
   for (const item of items) {
     if (!item.visible) {
@@ -134,9 +191,10 @@ export function extractSceneLights(items: Item[]): LightSource[] {
     }
     const lightType = config.lightType ?? "PRIMARY";
     const outerAngle = config.outerAngle ?? 360;
+    const position = computeTokenVisualCenter(item, gridDpi);
     lights.push({
       id: item.id,
-      position: item.position,
+      position,
       attenuationRadius: config.attenuationRadius ?? DEFAULT_ATTENUATION_RADIUS,
       outerAngle,
       rotation: item.rotation + (config.rotation ?? 0),
@@ -147,7 +205,7 @@ export function extractSceneLights(items: Item[]): LightSource[] {
     if (lightType === "PRIMARY" && outerAngle !== 360) {
       lights.push({
         id: `${item.id}:self`,
-        position: item.position,
+        position,
         attenuationRadius: 75,
         outerAngle: 360,
         rotation: 0,

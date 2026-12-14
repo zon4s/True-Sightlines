@@ -1,4 +1,5 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, { isWall, Item, Vector2 } from "@owlbear-rodeo/sdk";
 import { isOpeningPassable } from "../../types/Opening";
 import { Reconciler } from "../reconcile/Reconciler";
@@ -11,14 +12,14 @@ import {
   shouldBlockOneWayForPoint,
   SpatialSegmentIndex,
 } from "../util/Geometry";
-import { resolvePlayerTokens } from "../util/playerTokens";
+import {
+  estimateTokenCollisionRadiusPx,
+  isTokenLayer,
+  resolvePlayerTokens,
+} from "../util/playerTokens";
 
 const REVERT_MATCH_EPSILON = 1.5;
 const REVERT_EXPIRY_MS = 1500;
-
-function isTokenLayer(layer: Item["layer"]): boolean {
-  return layer === "CHARACTER" || layer === "MOUNT";
-}
 
 function sameIdArray(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) {
@@ -146,6 +147,7 @@ export class MovementController {
     }
   }
 
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   private async syncOneWayWallBlocking(): Promise<void> {
     const gen = ++this.syncGeneration;
     await this.reconciler.patcher.whenSubmitted();
@@ -157,45 +159,127 @@ export class MovementController {
       return;
     }
 
-    const items = this.reconciler.getItems();
     const handles = this.wallReactor.getOneWayWallHandles();
     if (handles.length === 0) {
       return;
     }
 
-    const refPositions = resolvePlayerTokens(
-      items,
-      this.playerId ?? (OBR.player.id || null),
-      this.selectedIds,
-      150
-    ).map((t) => t.position);
-    const changes = new Map<string, boolean>();
+    const items = this.reconciler.getItems();
+    const gridDpi = this.reconciler.getGridDpi();
+    const selectedTokens: Vector2[] = [];
+    if (this.selectedIds.length > 0) {
+      for (const id of this.selectedIds) {
+        const item = this.reconciler.getItem(id);
+        if (item && item.visible && isTokenLayer(item.layer)) {
+          selectedTokens.push(item.position);
+        }
+      }
+    }
+    const refPositions =
+      selectedTokens.length > 0
+        ? selectedTokens
+        : resolvePlayerTokens(
+            items,
+            this.playerId ?? (OBR.player.id || null),
+            [],
+            gridDpi
+          ).map((t) => t.position);
+
+    const changes = new Map<
+      string,
+      { blocking?: boolean; points?: Vector2[] }
+    >();
 
     for (const handle of handles) {
-      let desiredBlocking = true;
-      if (handle.passable && refPositions.length > 0) {
-        let nearest = refPositions[0];
-        let bestDistSq = Infinity;
-        for (const pos of refPositions) {
-          const dx = pos.x - handle.center.x;
-          const dy = pos.y - handle.center.y;
-          const distSq = dx * dx + dy * dy;
-          if (distSq < bestDistSq) {
-            bestDistSq = distSq;
-            nearest = pos;
+      if (handle.dynamicTwoWaySightBarrier && handle.baseNormal) {
+        const patch: { blocking?: boolean; points?: Vector2[] } = {};
+        if (!handle.blocking) {
+          handle.blocking = true;
+          patch.blocking = true;
+        }
+        if (refPositions.length > 0) {
+          let nearest = refPositions[0];
+          let bestDistSq = Infinity;
+          for (const pos of refPositions) {
+            const dx = pos.x - handle.center.x;
+            const dy = pos.y - handle.center.y;
+            const distSq = dx * dx + dy * dy;
+            if (distSq < bestDistSq) {
+              bestDistSq = distSq;
+              nearest = pos;
+            }
+          }
+          // Orient doubleSided(false) so vision from nearest player token looks through the window, while blocking remains true.
+          const dot =
+            (handle.center.x - nearest.x) * handle.baseNormal.x +
+            (handle.center.y - nearest.y) * handle.baseNormal.y;
+          const desiredDir =
+            dot >= 0
+              ? handle.baseNormal
+              : {
+                  x: -handle.baseNormal.x || 0,
+                  y: -handle.baseNormal.y || 0,
+                };
+          if (
+            desiredDir.x * handle.allowedDir.x +
+              desiredDir.y * handle.allowedDir.y <
+            0
+          ) {
+            handle.allowedDir = desiredDir;
+            handle.localPoints = [...handle.localPoints].reverse();
+            patch.points = handle.localPoints;
           }
         }
-        desiredBlocking = shouldBlockOneWayForPoint(
-          nearest,
-          handle.center,
-          handle.allowedDir,
-          handle.passable
-        );
+        if (patch.blocking !== undefined || patch.points !== undefined) {
+          changes.set(handle.wallId, patch);
+        }
+        continue;
+      }
+
+      let desiredBlocking = true;
+      if (handle.passable && refPositions.length > 0) {
+        if (selectedTokens.length > 1) {
+          let anyAllowed = false;
+          let anyBlocked = false;
+          for (const pos of selectedTokens) {
+            if (
+              shouldBlockOneWayForPoint(
+                pos,
+                handle.center,
+                handle.allowedDir,
+                handle.passable
+              )
+            ) {
+              anyBlocked = true;
+            } else {
+              anyAllowed = true;
+            }
+          }
+          desiredBlocking = anyBlocked || !anyAllowed;
+        } else {
+          let nearest = refPositions[0];
+          let bestDistSq = Infinity;
+          for (const pos of refPositions) {
+            const dx = pos.x - handle.center.x;
+            const dy = pos.y - handle.center.y;
+            const distSq = dx * dx + dy * dy;
+            if (distSq < bestDistSq) {
+              bestDistSq = distSq;
+              nearest = pos;
+            }
+          }
+          desiredBlocking = shouldBlockOneWayForPoint(
+            nearest,
+            handle.center,
+            handle.allowedDir,
+            handle.passable
+          );
+        }
       }
 
       if (handle.blocking !== desiredBlocking) {
         handle.blocking = desiredBlocking;
-        changes.set(handle.wallId, desiredBlocking);
+        changes.set(handle.wallId, { blocking: desiredBlocking });
       }
     }
 
@@ -203,9 +287,15 @@ export class MovementController {
       await OBR.scene.local.updateItems([...changes.keys()], (drafts) => {
         for (const item of drafts) {
           if (isWall(item)) {
-            const next = changes.get(item.id);
-            if (next !== undefined) {
-              item.blocking = next;
+            const patch = changes.get(item.id);
+            if (!patch) {
+              continue;
+            }
+            if (patch.blocking !== undefined) {
+              item.blocking = patch.blocking;
+            }
+            if (patch.points !== undefined) {
+              item.points = patch.points;
             }
           }
         }
@@ -244,6 +334,7 @@ export class MovementController {
     const seenIds = new Set<string>();
     const fullBarriers = this.wallReactor.getFullBarrierSegments();
     const fullBarrierIndex = this.wallReactor.getFullBarrierIndex();
+    const gridDpi = this.reconciler.getGridDpi();
     const reverts: { id: string; position: Vector2 }[] = [];
 
     for (const item of items) {
@@ -279,7 +370,8 @@ export class MovementController {
           prevPos,
           item.position,
           fullBarriers,
-          fullBarrierIndex
+          fullBarrierIndex,
+          estimateTokenCollisionRadiusPx(item, gridDpi)
         )
       ) {
         this.inFlightReverts.set(item.id, now + REVERT_EXPIRY_MS);
@@ -310,13 +402,16 @@ export class MovementController {
   }
 
   // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   private canBypassBlockedMove(
     from: Vector2,
     to: Vector2,
     fullBarriers: Segment2D[],
-    fullBarrierIndex: SpatialSegmentIndex
+    fullBarrierIndex: SpatialSegmentIndex,
+    tokenExcessRadiusPx: number
   ): boolean {
     const waypoints: Vector2[] = [...this.wallReactor.getCornerWaypoints()];
+    const minPassableWidth = tokenExcessRadiusPx * 1.4;
     for (const comp of this.openingReactor.getOpenings()) {
       if (
         !isOpeningPassable(comp.base) ||
@@ -324,6 +419,15 @@ export class MovementController {
         !comp.worldNormal
       ) {
         continue;
+      }
+      if (minPassableWidth > 0 && comp.worldEndpoints) {
+        const width = Math.hypot(
+          comp.worldEndpoints[1].x - comp.worldEndpoints[0].x,
+          comp.worldEndpoints[1].y - comp.worldEndpoints[0].y
+        );
+        if (width < minPassableWidth) {
+          continue;
+        }
       }
       const offset = Math.max(20, comp.wallStrokeWidth * 0.6 + 14);
       waypoints.push(

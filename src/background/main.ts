@@ -1,8 +1,7 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR from "@owlbear-rodeo/sdk";
-import CanvasKitInit, { CanvasKit } from "canvaskit-wasm/bin/canvaskit";
-import wasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { t } from "../i18n/translations";
 import {
   DEFAULT_GM_CONTROLS,
@@ -49,6 +48,8 @@ let overlayController: OverlayController | null = null;
 let lineModeController: ToolModeController | null = null;
 let openingModesController: OpeningModesController | null = null;
 let reregisterTimer: number | null = null;
+let registerChain: Promise<void> = Promise.resolve();
+let registerPending = false;
 const cleanups: VoidFunction[] = [];
 
 let roomSettings = { ...DEFAULT_ROOM_SETTINGS };
@@ -72,7 +73,11 @@ function applyRoleControllers(role: "GM" | "PLAYER"): void {
 }
 
 // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-async function registerToolsAndMenus(ck: CanvasKit): Promise<void> {
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+async function performRegisterToolsAndMenus(): Promise<void> {
+  if (!reconciler) {
+    return;
+  }
   await Promise.all([
     lineModeController?.dispose(),
     openingModesController?.dispose(),
@@ -82,34 +87,47 @@ async function registerToolsAndMenus(ck: CanvasKit): Promise<void> {
     label: t(effectiveLanguage, "line"),
     shortcut: gmControls.lineShortcut,
   });
-  openingModesController = await createOpeningModes(ck, {
+  openingModesController = await createOpeningModes({
+    reconciler,
     getGmControls: () => gmControls,
     getLanguage: () => effectiveLanguage,
   });
   await playerInteraction?.syncQuickInteractAction();
 }
 
-function scheduleRegisterToolsAndMenus(ck: CanvasKit): void {
+function registerToolsAndMenus(): Promise<void> {
+  registerPending = true;
+  const run = registerChain.then(async () => {
+    while (registerPending) {
+      registerPending = false;
+      await performRegisterToolsAndMenus();
+    }
+  });
+  registerChain = run.catch((err) => {
+    console.error("[True Sightlines] registerToolsAndMenus failed:", err);
+  });
+  return run;
+}
+
+function scheduleRegisterToolsAndMenus(): void {
   if (reregisterTimer !== null) {
     window.clearTimeout(reregisterTimer);
   }
   reregisterTimer = window.setTimeout(() => {
     reregisterTimer = null;
-    void registerToolsAndMenus(ck);
+    void registerToolsAndMenus();
   }, 150);
 }
 
 // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 async function init(): Promise<void> {
   gmControls = loadGmControls();
   playerControls = loadPlayerControls();
   userLangPref = loadUserLanguagePref();
   effectiveLanguage = resolveEffectiveLanguage(roomSettings, userLangPref);
 
-  const [CanvasKitInstance] = await Promise.all([
-    CanvasKitInit({ locateFile: () => wasm }),
-    waitUntilOBRReady(),
-  ]);
+  await waitUntilOBRReady();
 
   const [initialRoomMeta, initialRole] = await Promise.all([
     OBR.room.getMetadata(),
@@ -119,7 +137,7 @@ async function init(): Promise<void> {
   effectiveLanguage = resolveEffectiveLanguage(roomSettings, userLangPref);
   let currentRole: "GM" | "PLAYER" = initialRole;
 
-  reconciler = new Reconciler(CanvasKitInstance);
+  reconciler = new Reconciler();
   reconciler.setRole(currentRole);
   const openingReactor = new OpeningReactor(reconciler);
   reconciler.register(
@@ -141,7 +159,7 @@ async function init(): Promise<void> {
   movementController = new MovementController(reconciler);
   overlayController = createOverlayController(reconciler, () => currentRole);
 
-  await registerToolsAndMenus(CanvasKitInstance);
+  await registerToolsAndMenus();
 
   cleanups.push(() => overlayController?.dispose());
   cleanups.push(
@@ -171,7 +189,7 @@ async function init(): Promise<void> {
       roomSettings = readRoomSettings(metadata);
       effectiveLanguage = resolveEffectiveLanguage(roomSettings, userLangPref);
       if (effectiveLanguage !== prevLang) {
-        scheduleRegisterToolsAndMenus(CanvasKitInstance);
+        scheduleRegisterToolsAndMenus();
       }
     })
   );
@@ -182,7 +200,7 @@ async function init(): Promise<void> {
       playerControls = loadPlayerControls();
       userLangPref = loadUserLanguagePref();
       effectiveLanguage = resolveEffectiveLanguage(roomSettings, userLangPref);
-      scheduleRegisterToolsAndMenus(CanvasKitInstance);
+      scheduleRegisterToolsAndMenus();
     })
   );
 }

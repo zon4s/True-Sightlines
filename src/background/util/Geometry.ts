@@ -155,6 +155,41 @@ export function extendSegment(
   ];
 }
 
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+export function extendPolyline(
+  points: readonly Vector2[],
+  pad: number
+): Vector2[] {
+  if (points.length < 2 || pad <= 0) {
+    return points.map((p) => ({ x: p.x, y: p.y }));
+  }
+  const out = points.map((p) => ({ x: p.x, y: p.y }));
+  const first = out[0];
+  const second = out[1];
+  const dx0 = second.x - first.x;
+  const dy0 = second.y - first.y;
+  const len0 = Math.hypot(dx0, dy0);
+  if (len0 > EPSILON) {
+    out[0] = {
+      x: first.x - (dx0 / len0) * pad,
+      y: first.y - (dy0 / len0) * pad,
+    };
+  }
+  const lastIdx = out.length - 1;
+  const prev = out[lastIdx - 1];
+  const last = out[lastIdx];
+  const dx1 = last.x - prev.x;
+  const dy1 = last.y - prev.y;
+  const len1 = Math.hypot(dx1, dy1);
+  if (len1 > EPSILON) {
+    out[lastIdx] = {
+      x: last.x + (dx1 / len1) * pad,
+      y: last.y + (dy1 / len1) * pad,
+    };
+  }
+  return out;
+}
+
 export function computePointsBounds(points: Vector2[]): AABB | null {
   if (points.length === 0) {
     return null;
@@ -614,19 +649,52 @@ export function extractWallCornerWaypoints(
     }
   }
 
+  return deduplicateWaypoints(candidates);
+}
+
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+export function deduplicateWaypoints(
+  candidates: readonly Vector2[],
+  minDist = 8
+): Vector2[] {
+  const minDistSq = minDist * minDist;
+  const cellSize = Math.max(1, minDist);
+  const grid = new Map<number, Vector2[]>();
   const deduped: Vector2[] = [];
+
   for (const pt of candidates) {
+    const cx = Math.floor(pt.x / cellSize);
+    const cy = Math.floor(pt.y / cellSize);
     let tooClose = false;
-    for (const existing of deduped) {
-      const dx = pt.x - existing.x;
-      const dy = pt.y - existing.y;
-      if (dx * dx + dy * dy < 64) {
-        tooClose = true;
-        break;
+    for (let dx = -1; dx <= 1 && !tooClose; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const key = (cx + dx + 524288) * 1048576 + (cy + dy + 524288);
+        const bucket = grid.get(key);
+        if (!bucket) {
+          continue;
+        }
+        for (const existing of bucket) {
+          const ex = pt.x - existing.x;
+          const ey = pt.y - existing.y;
+          if (ex * ex + ey * ey < minDistSq) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (tooClose) {
+          break;
+        }
       }
     }
     if (!tooClose) {
       deduped.push(pt);
+      const key = (cx + 524288) * 1048576 + (cy + 524288);
+      const bucket = grid.get(key);
+      if (bucket) {
+        bucket.push(pt);
+      } else {
+        grid.set(key, [pt]);
+      }
     }
   }
   return deduped;
@@ -678,6 +746,7 @@ function heapPop(heap: number[], fScore: Float64Array): number {
 }
 
 // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export function hasReachableBypassPath(
   from: Vector2,
   to: Vector2,
@@ -690,7 +759,9 @@ export function hasReachableBypassPath(
     return true;
   }
 
-  const pad = Math.max(1200, Math.hypot(to.x - from.x, to.y - from.y) * 2);
+  const directDist = Math.hypot(to.x - from.x, to.y - from.y);
+  const pad = Math.min(360, directDist + 180);
+  const maxPathLen = directDist * 2.5 + 120;
   const searchBounds: AABB = {
     minX: Math.min(from.x, to.x) - pad,
     minY: Math.min(from.y, to.y) - pad,
@@ -722,7 +793,7 @@ export function hasReachableBypassPath(
   fScore.fill(Infinity);
 
   gScore[startIdx] = 0;
-  fScore[startIdx] = Math.hypot(to.x - from.x, to.y - from.y);
+  fScore[startIdx] = directDist;
   const openHeap: number[] = [startIdx];
   inOpen[startIdx] = 1;
 
@@ -735,14 +806,19 @@ export function hasReachableBypassPath(
       continue;
     }
     if (u === goalIdx) {
-      return true;
+      return gScore[u] <= maxPathLen;
     }
 
     closed[u] = 1;
     expanded++;
 
+    const distToGoal = Math.hypot(
+      nodes[goalIdx].x - nodes[u].x,
+      nodes[goalIdx].y - nodes[u].y
+    );
     if (
       u !== startIdx &&
+      gScore[u] + distToGoal <= maxPathLen &&
       !isMovementBlocked(nodes[u], nodes[goalIdx], fullBarriers, spatialIndex)
     ) {
       return true;
@@ -757,7 +833,11 @@ export function hasReachableBypassPath(
         nodes[v].y - nodes[u].y
       );
       const tentativeG = gScore[u] + stepDist;
-      if (tentativeG >= gScore[v]) {
+      const h = Math.hypot(
+        nodes[goalIdx].x - nodes[v].x,
+        nodes[goalIdx].y - nodes[v].y
+      );
+      if (tentativeG + h > maxPathLen || tentativeG >= gScore[v]) {
         continue;
       }
       if (isMovementBlocked(nodes[u], nodes[v], fullBarriers, spatialIndex)) {
@@ -765,9 +845,7 @@ export function hasReachableBypassPath(
       }
 
       gScore[v] = tentativeG;
-      fScore[v] =
-        tentativeG +
-        Math.hypot(nodes[goalIdx].x - nodes[v].x, nodes[goalIdx].y - nodes[v].y);
+      fScore[v] = tentativeG + h;
       heapPush(openHeap, v, fScore);
       inOpen[v] = 1;
     }

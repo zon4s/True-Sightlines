@@ -4,6 +4,8 @@ import {
   boundsOverlap,
   canonicalizeUpNormal,
   computePointsBounds,
+  deduplicateWaypoints,
+  extendPolyline,
   extendSegment,
   extractWallCornerWaypoints,
   getAllowedDirectionVector,
@@ -22,6 +24,7 @@ import {
   SpatialSegmentIndex,
 } from "../src/background/util/Geometry";
 import {
+  computeTokenVisualCenter,
   convertDistanceFtToPixels,
   estimateTokenExcessRadiusPx,
 } from "../src/background/util/playerTokens";
@@ -476,5 +479,83 @@ describe("Geometry utilities", () => {
         ]
       )
     ).toBe(true);
+  });
+
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+  it("computes visual centers for centered and bottom-anchored rotated tokens", () => {
+    const baseImg = {
+      id: "tok",
+      type: "IMAGE",
+      name: "Tok",
+      layer: "CHARACTER",
+      position: { x: 100, y: 200 },
+      rotation: 0,
+      scale: { x: 1, y: 1 },
+      visible: true,
+      locked: false,
+      createdUserId: "u1",
+      zIndex: 0,
+      lastModified: "0",
+      lastModifiedUserId: "u1",
+      metadata: {},
+      image: { width: 150, height: 150, mime: "image/png", url: "https://example.com/t.png" },
+      grid: { dpi: 150, offset: { x: 75, y: 75 } },
+    } as never;
+
+    expect(computeTokenVisualCenter(baseImg, 150)).toEqual({ x: 100, y: 200 });
+
+    // Bottom-anchored character (offset y=150 -> center shifted up by -75px before rotation)
+    const bottomAnchored = {
+      ...(baseImg as object),
+      grid: { dpi: 150, offset: { x: 75, y: 150 } },
+    } as never;
+    expect(computeTokenVisualCenter(bottomAnchored, 150)).toEqual({ x: 100, y: 125 });
+
+    // Rotated 90deg clockwise: local (0, -75) becomes world (+75, 0)
+    const rotated = {
+      ...(bottomAnchored as object),
+      rotation: 90,
+    } as never;
+    const rotatedCenter = computeTokenVisualCenter(rotated, 150);
+    expect(rotatedCenter.x).toBeCloseTo(175);
+    expect(rotatedCenter.y).toBeCloseTo(200);
+
+    // Non-CHARACTER layer returns raw position
+    const propItem = {
+      ...(bottomAnchored as object),
+      layer: "PROP",
+    } as never;
+    expect(computeTokenVisualCenter(propItem, 150)).toEqual({ x: 100, y: 200 });
+  });
+
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+  it("deduplicates dense waypoints via spatial grid and extends polyline endpoints", () => {
+    const deduped = deduplicateWaypoints(
+      [
+        { x: 0, y: 0 },
+        { x: 3, y: 4 }, // dist = 5 < 8 -> collapsed
+        { x: 12, y: 0 }, // dist = 12 >= 8 -> kept
+        { x: 15, y: 2 }, // dist < 8 to (12,0) -> collapsed
+      ],
+      8
+    );
+    expect(deduped).toEqual([
+      { x: 0, y: 0 },
+      { x: 12, y: 0 },
+    ]);
+
+    const extended = extendPolyline(
+      [
+        { x: 0, y: 0 },
+        { x: 30, y: 0 },
+        { x: 30, y: 40 },
+      ],
+      10
+    );
+    expect(extended).toEqual([
+      { x: -10, y: 0 },
+      { x: 30, y: 0 },
+      { x: 30, y: 50 },
+    ]);
   });
 });

@@ -1,6 +1,5 @@
 /* Assisted-by: Antigravity:gemini-4-carbon (2026-12-12) */
-@import "../ui/theme.css";
-
+/* Assisted-by: Antigravity:gemini-4-neon (2026-12-14) */
 .ts-light-menu {
   display: flex;
   flex-direction: column;
@@ -35,6 +34,7 @@
   padding: 0;
   font-size: 0.75rem;
   font-weight: 600;
+  line-height: 1.2;
   color: var(--ts-text-muted);
 }
 
@@ -45,7 +45,26 @@
   border-radius: 0.75rem;
   background: var(--ts-surface);
   padding-inline: 0.5rem;
-  min-block-size: 2.125rem;
+  block-size: 2.125rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.ts-number-box:hover {
+  border-color: var(--ts-text-muted);
+  background: var(--ts-surface-hover);
+}
+
+.ts-number-box:focus-within {
+  border-color: var(--ts-primary);
+  box-shadow: 0 0 0 1px var(--ts-primary);
+}
+
+@media (forced-colors: active) {
+  .ts-number-box:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
 }
 
 .ts-input--number {
@@ -55,20 +74,17 @@
   color: var(--ts-text);
   border: none;
   background: transparent;
-  padding: 0.25rem 0;
+  padding: 0;
+  line-height: 1.2;
 }
 
 .ts-input--number:focus-visible {
   outline: none;
 }
 
-.ts-number-box:has(.ts-input--number:focus-visible) {
-  outline: 2px solid var(--ts-focus-ring);
-  outline-offset: 2px;
-}
-
 .ts-input-unit {
   font-size: 0.75rem;
+  line-height: 1;
   color: var(--ts-text-muted);
   margin-inline-start: 0.25rem;
 }
@@ -85,18 +101,18 @@
   appearance: none;
   flex: 1;
   min-block-size: 2.125rem;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   border: none;
-  border-inline-end: 1px solid var(--ts-border);
   background: transparent;
   color: var(--ts-text-muted);
+  line-height: 1;
   cursor: pointer;
 }
 
-.ts-seg-btn:last-child {
-  border-inline-end: none;
+.ts-seg-btn:not(:last-child) {
+  border-inline-end: 1px solid var(--ts-border);
 }
 
 .ts-seg-btn[aria-pressed="true"] {
@@ -113,7 +129,7 @@
   appearance: none;
   flex: 1;
   min-block-size: 2rem;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.375rem;
@@ -125,10 +141,11 @@
   font: inherit;
   font-size: 0.75rem;
   font-weight: 600;
+  line-height: 1;
   cursor: pointer;
 }
 
-.ts-btn:hover {
+.ts-btn:hover:not(:disabled) {
   background: var(--ts-surface-hover);
 }
 
@@ -138,7 +155,7 @@
   background: transparent;
 }
 
-.ts-btn--danger:hover {
+.ts-btn--danger:hover:not(:disabled) {
   background: rgba(244, 67, 54, 0.12);
 }
 

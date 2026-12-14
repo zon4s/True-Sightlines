@@ -1,7 +1,6 @@
 /* Assisted-by: Antigravity:gemini-4-carbon (2026-12-12) */
 /* Assisted-by: Antigravity:gemini-4-neon (2026-12-12) */
-@import "../ui/theme.css";
-
+/* Assisted-by: Antigravity:gemini-4-neon (2026-12-14) */
 html,
 body {
   background: var(--ts-bg);
@@ -19,7 +18,7 @@ body {
 
 .ts-header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 0.5rem;
 }
@@ -28,10 +27,12 @@ body {
   margin: 0;
   font-size: 1rem;
   font-weight: 700;
+  line-height: 1.2;
 }
 
 .ts-subtitle {
   font-size: 0.75rem;
+  line-height: 1.2;
   color: var(--ts-text-muted);
 }
 
@@ -60,6 +61,7 @@ body {
   margin: 0;
   font-size: 0.7rem;
   font-weight: 700;
+  line-height: 1.2;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ts-text-muted);
@@ -73,20 +75,19 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.ts-grid-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.5rem;
+  gap: 0.625rem;
+  min-block-size: 2.25rem;
 }
 
 .ts-label {
-  font-size: 0.8rem;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  font-size: 0.8125rem;
+  line-height: 1.25;
   color: var(--ts-text);
   white-space: nowrap;
-  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
@@ -98,44 +99,101 @@ body {
 
 .ts-field-label {
   font-size: 0.75rem;
+  line-height: 1.2;
   color: var(--ts-text-muted);
 }
 
 .ts-number-box {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   border: 1px solid var(--ts-border);
   border-radius: 1rem;
-  background: transparent;
+  background: var(--ts-surface);
   padding-inline: 0.75rem;
-  min-block-size: 2.25rem;
+  block-size: 2.25rem;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, background-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.ts-number-box--inline {
+  inline-size: 8.25rem;
 }
 
 .ts-number-box:hover {
   border-color: var(--ts-text-muted);
+  background: var(--ts-surface-hover);
 }
 
 .ts-number-box:focus-within {
   border-color: var(--ts-primary);
+  box-shadow: 0 0 0 1px var(--ts-primary);
+}
+
+@media (forced-colors: active) {
+  .ts-number-box:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
 }
 
 .ts-input {
   appearance: none;
   font: inherit;
   color: var(--ts-text);
-  background: transparent;
+  background: var(--ts-surface);
   border: 1px solid var(--ts-border);
   border-radius: 1rem;
   min-block-size: 2.25rem;
-  padding: 0.25rem 0.75rem;
+  padding: 0 0.75rem;
+  line-height: 1.2;
 }
 
 .ts-input:hover {
   border-color: var(--ts-text-muted);
+  background: var(--ts-surface-hover);
 }
 
 .ts-input:focus-visible {
+  outline: none;
   border-color: var(--ts-primary);
+  box-shadow: 0 0 0 1px var(--ts-primary);
+}
+
+@media (forced-colors: active) {
+  .ts-input:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}
+
+.ts-input--number {
+  flex: 1;
+  min-width: 0;
+  min-block-size: 0;
+  block-size: 100%;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 0.8125rem;
+  line-height: 1.2;
+}
+
+.ts-input--number:hover,
+.ts-input--number:focus-visible {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+
+.ts-input-unit {
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--ts-text-muted);
+  margin-inline-start: 0.375rem;
+  flex-shrink: 0;
 }
 
 .ts-select-wrap {
@@ -143,164 +201,120 @@ body {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  min-inline-size: 8.25rem;
-  max-inline-size: 11.25rem;
+  inline-size: 8.25rem;
 }
 
 .ts-select-wrap--wide {
-  min-inline-size: 9.0625rem;
+  inline-size: 9.0625rem;
 }
 
-.ts-select-trigger {
+.ts-select {
   appearance: none;
   inline-size: 100%;
   block-size: 2.25rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  line-height: 1.2;
+  padding-block: 0;
+  padding-inline: 0.75rem 2rem;
   font: inherit;
   font-size: 0.8125rem;
+  line-height: 1.2;
   color: var(--ts-text);
   background: var(--ts-surface);
   border: 1px solid var(--ts-border);
   border-radius: 1rem;
-  padding: 0 0.75rem;
   cursor: pointer;
-  text-align: start;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 0.15s ease, background-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
-.ts-select-trigger:hover {
+.ts-select option {
+  background: var(--ts-bg-elevated);
+  color: var(--ts-text);
+}
+
+.ts-select:hover {
   border-color: var(--ts-text-muted);
   background: var(--ts-surface-hover);
 }
 
-.ts-select-trigger[aria-expanded="true"] {
+.ts-select:focus-visible {
+  outline: none;
   border-color: var(--ts-primary);
+  box-shadow: 0 0 0 1px var(--ts-primary);
 }
 
-.ts-select-value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-inline-size: 0;
+@media (forced-colors: active) {
+  .ts-select:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
 }
 
 .ts-select-chevron {
+  position: absolute;
+  inset-inline-end: 0.6875rem;
   width: 0.9rem;
   height: 0.9rem;
   color: var(--ts-text-muted);
-  flex-shrink: 0;
-  transition: transform 0.18s ease, color 0.15s ease;
+  pointer-events: none;
+  transition: color 0.15s ease;
 }
 
-.ts-select-trigger[aria-expanded="true"] .ts-select-chevron {
-  transform: rotate(180deg);
+.ts-select:focus-visible + .ts-select-chevron {
   color: var(--ts-primary);
 }
 
-.ts-select-menu {
-  position: fixed;
-  z-index: 1000;
+.ts-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.ts-shortcut-cell {
   display: flex;
   flex-direction: column;
-  gap: 0.125rem;
-  padding: 0.25rem;
-  background: var(--ts-bg-elevated);
-  color: var(--ts-text);
-  border: 1px solid var(--ts-border);
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.5rem 0.375rem;
   border-radius: 0.75rem;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
-  opacity: 0;
-  transform: translateY(-4px) scale(0.98);
-  transform-origin: top center;
-  transition: opacity 0.16s ease, transform 0.16s ease;
+  background: var(--ts-surface);
+  border: 1px solid var(--ts-divider);
 }
 
-.ts-select-menu[hidden] {
-  display: none;
-}
-
-.ts-select-menu[data-placement="top"] {
-  transform: translateY(4px) scale(0.98);
-  transform-origin: bottom center;
-}
-
-.ts-select-menu.is-open {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-}
-
-.ts-select-option {
-  appearance: none;
-  width: 100%;
-  text-align: start;
-  border: none;
-  border-radius: 0.5rem;
-  padding: 0.45rem 0.65rem;
-  background: transparent;
-  color: var(--ts-text);
-  font: inherit;
-  font-size: 0.8125rem;
+.ts-shortcut-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.15;
+  color: var(--ts-text-muted);
+  text-align: center;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-.ts-select-option:hover,
-.ts-select-option:focus-visible {
-  background: var(--ts-surface-hover);
-  outline: none;
-}
-
-.ts-select-option[aria-selected="true"] {
-  background: color-mix(in srgb, var(--ts-primary) 18%, transparent);
-  color: var(--ts-primary);
-  font-weight: 600;
-}
-
-.ts-input--number {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  background: transparent;
-  padding: 0.25rem 0;
-}
-
-.ts-input--number:focus-visible {
-  outline: none;
-}
-
-.ts-number-box:has(.ts-input--number:focus-visible) {
-  outline: 2px solid var(--ts-focus-ring);
-  outline-offset: 2px;
 }
 
 .ts-input--key {
-  inline-size: 100%;
-  font-size: 1.05rem;
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: 0.02em;
+  inline-size: 2.25rem;
+  block-size: 2rem;
+  min-block-size: 2rem;
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
   text-align: center;
   text-transform: uppercase;
+  caret-color: var(--ts-primary);
 }
 
-.ts-input--key-sm {
-  inline-size: 4rem;
-  font-size: 1.05rem;
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: 0.02em;
-  text-align: center;
-  text-transform: uppercase;
+.ts-shortcut-cell .ts-input--key {
+  background: var(--ts-bg-elevated);
 }
 
-.ts-input-unit {
-  font-size: 0.75rem;
-  color: var(--ts-text-muted);
-  margin-inline-start: 0.375rem;
+.ts-shortcut-cell .ts-input--key:hover {
+  background: var(--ts-surface-hover);
 }
 
 .ts-seg-group {
@@ -309,6 +323,7 @@ body {
   border-radius: 1rem;
   overflow: hidden;
   background: transparent;
+  flex-shrink: 0;
 }
 
 .ts-seg-group--full {
@@ -318,24 +333,27 @@ body {
 .ts-seg-btn {
   appearance: none;
   flex: 1;
-  min-block-size: 1.75rem;
-  padding: 0.25rem 0.75rem;
+  min-block-size: 1.875rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.75rem;
   border: none;
-  border-inline-end: 1px solid var(--ts-border);
   background: transparent;
   color: var(--ts-text-muted);
   font: inherit;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 600;
+  line-height: 1;
   cursor: pointer;
+}
+
+.ts-seg-btn:not(:last-child) {
+  border-inline-end: 1px solid var(--ts-border);
 }
 
 .ts-seg-btn:hover:not([aria-pressed="true"]) {
   background: var(--ts-surface-hover);
-}
-
-.ts-seg-btn:last-child {
-  border-inline-end: none;
 }
 
 .ts-seg-btn[aria-pressed="true"] {
@@ -352,7 +370,10 @@ body {
   appearance: none;
   flex: 1;
   min-block-size: 2rem;
-  padding: 0.375rem 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.75rem;
   border-radius: 1rem;
   border: 1px solid var(--ts-border);
   background: transparent;
@@ -360,6 +381,7 @@ body {
   font: inherit;
   font-size: 0.75rem;
   font-weight: 600;
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -393,10 +415,10 @@ body {
   position: relative;
   display: inline-flex;
   align-items: center;
-  inline-size: 2.375rem;
-  block-size: 1.375rem;
+  inline-size: 2.5rem;
+  block-size: 1.5rem;
   margin: 0;
-  padding: 0.125rem;
+  padding: 0.1875rem;
   border-radius: 999px;
   border: none;
   background: var(--ts-border);
@@ -432,4 +454,5 @@ body {
   background: rgba(255, 167, 38, 0.14);
   color: var(--ts-text);
   font-size: 0.75rem;
+  line-height: 1.3;
 }

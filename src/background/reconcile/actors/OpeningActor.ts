@@ -1,48 +1,92 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import { Item, Math2, MathM, Vector2 } from "@owlbear-rodeo/sdk";
-import { Path as SkPath } from "canvaskit-wasm";
 import { Actor } from "../Actor";
 import { Reconciler } from "../Reconciler";
 import { Drawing, isDrawing } from "../../../types/Drawing";
 import {
   isOpeningPassable,
   Opening,
-  readOpenings,
+  sameContourMarkers,
 } from "../../../types/Opening";
+import { readOpenings } from "../../../types/Opening";
+import { Contour2D, polylineToPathCommands } from "../../util/ContourGeometry";
 import { PathHelpers } from "../../util/PathHelpers";
-import { computeWorldStrokeWidth, transformPoint } from "../../util/math";
-import { AABB, canonicalizeUpNormal } from "../../util/Geometry";
-import { OpeningComponent } from "../../util/WallHelpers";
+import {
+  computeWorldStrokeWidth,
+  transformPoint,
+  transformPointArray,
+} from "../../util/math";
+import {
+  AABB,
+  canonicalizeUpNormal,
+  computePointsBounds,
+} from "../../util/Geometry";
+import { OpeningComponent, WallHelpers } from "../../util/WallHelpers";
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-export function getGeometrySignature(drawing: Drawing): string {
-  const base = `${drawing.position.x},${drawing.position.y},${drawing.rotation},${drawing.scale.x},${drawing.scale.y},${drawing.style.strokeWidth}`;
-  if ("width" in drawing && "height" in drawing) {
-    return `${base}|${drawing.shapeType},${drawing.width},${drawing.height}`;
-  }
-  if ("commands" in drawing) {
-    return `${base}|cmds:${drawing.commands.length}:${JSON.stringify(drawing.commands)}`;
-  }
-  if ("points" in drawing) {
-    const closedFlag =
-      drawing.style.fillOpacity > 0 || Boolean(drawing.style.closed) ? 1 : 0;
-    const pts = drawing.points.map((p) => `${p.x},${p.y}`).join(";");
-    return `${base}|pts:${drawing.points.length}:${drawing.style.tension}:${closedFlag}:${pts}`;
-  }
-  if ("startPosition" in drawing && "endPosition" in drawing) {
-    return `${base}|line:${drawing.startPosition.x},${drawing.startPosition.y},${drawing.endPosition.x},${drawing.endPosition.y}`;
-  }
-  return base;
+function fnv1aStep(hash: number, value: number): number {
+  const scaled = Math.round(value * 1000) | 0;
+  hash ^= scaled & 0xff;
+  hash = Math.imul(hash, 16777619);
+  hash ^= (scaled >> 8) & 0xff;
+  hash = Math.imul(hash, 16777619);
+  hash ^= (scaled >> 16) & 0xff;
+  hash = Math.imul(hash, 16777619);
+  hash ^= (scaled >> 24) & 0xff;
+  return Math.imul(hash, 16777619);
 }
 
-function sameContourMarkers(a: Opening, b: Opening): boolean {
-  return (
-    a.start.index === b.start.index &&
-    a.start.distance === b.start.distance &&
-    a.end.index === b.end.index &&
-    a.end.distance === b.end.distance
-  );
+const geometrySigCache = new WeakMap<Drawing, string>();
+
+// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+export function getGeometrySignature(drawing: Drawing): string {
+  const cached = geometrySigCache.get(drawing);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const base = `${drawing.position.x},${drawing.position.y},${drawing.rotation},${drawing.scale.x},${drawing.scale.y},${drawing.style.strokeWidth}`;
+  let sig = base;
+  if ("width" in drawing && "height" in drawing) {
+    sig = `${base}|${drawing.shapeType},${drawing.width},${drawing.height}`;
+  } else if ("commands" in drawing) {
+    let h = 2166136261;
+    for (const cmd of drawing.commands) {
+      for (const n of cmd) {
+        h = fnv1aStep(h, n);
+      }
+      h = fnv1aStep(h, 0x7f7f);
+    }
+    sig = `${base}|cmds:${drawing.commands.length}:${(h >>> 0).toString(16)}`;
+  } else if ("points" in drawing) {
+    const closedFlag =
+      drawing.style.fillOpacity > 0 || Boolean(drawing.style.closed) ? 1 : 0;
+    let h = 2166136261;
+    for (const p of drawing.points) {
+      h = fnv1aStep(h, p.x);
+      h = fnv1aStep(h, p.y);
+    }
+    sig = `${base}|pts:${drawing.points.length}:${drawing.style.tension}:${closedFlag}:${(h >>> 0).toString(16)}`;
+  } else if ("startPosition" in drawing && "endPosition" in drawing) {
+    sig = `${base}|line:${drawing.startPosition.x},${drawing.startPosition.y},${drawing.endPosition.x},${drawing.endPosition.y}`;
+  }
+
+  geometrySigCache.set(drawing, sig);
+  return sig;
+}
+
+export function hashCommands(
+  cmds: ReturnType<typeof polylineToPathCommands>
+): string {
+  let h = 2166136261;
+  for (const cmd of cmds) {
+    for (const n of cmd) {
+      h = fnv1aStep(h, n);
+    }
+  }
+  return `${cmds.length}:${(h >>> 0).toString(16)}`;
 }
 
 export class OpeningActor extends Actor {
@@ -80,7 +124,6 @@ export class OpeningActor extends Actor {
       } else {
         this.allDirty = true;
       }
-      op.skPath.delete();
     }
   }
 
@@ -99,84 +142,73 @@ export class OpeningActor extends Actor {
       prevById.set(comp.base.id, comp);
     }
 
-    let drawingSkPath: SkPath | null = null;
-    const ensureDrawingSkPath = () => {
-      if (!drawingSkPath) {
-        drawingSkPath = PathHelpers.drawingToSkPath(
-          parent,
-          this.reconciler.CanvasKit
-        );
+    let baseContours: Contour2D[] | null = null;
+    const ensureContours = () => {
+      if (!baseContours) {
+        baseContours = WallHelpers.computeBaseLocalContours(parent);
       }
-      return drawingSkPath;
+      return baseContours;
     };
 
     const nextComponents: OpeningComponent[] = [];
-    try {
-      for (const nextOpening of nextOpenings) {
-        const existing = prevById.get(nextOpening.id);
-        if (
-          existing &&
-          !geometryChanged &&
-          sameContourMarkers(existing.base, nextOpening)
-        ) {
-          prevById.delete(nextOpening.id);
-          const blockingChanged =
-            existing.base.open !== nextOpening.open ||
-            existing.base.direction !== nextOpening.direction ||
-            isOpeningPassable(existing.base) !== isOpeningPassable(nextOpening);
-          existing.base = nextOpening;
-          nextComponents.push(existing);
-          if (blockingChanged) {
-            if (existing.worldBounds) {
-              this.dirtyBounds.push(existing.worldBounds);
-            } else {
-              this.allDirty = true;
-            }
-          }
-          continue;
-        }
-
-        const baseSkPath = ensureDrawingSkPath();
-        const built = baseSkPath
-          ? this.buildOpeningComponent(parent, baseSkPath, nextOpening)
-          : null;
-
-        if (existing) {
-          prevById.delete(nextOpening.id);
+    for (const nextOpening of nextOpenings) {
+      const existing = prevById.get(nextOpening.id);
+      if (
+        existing &&
+        !geometryChanged &&
+        sameContourMarkers(existing.base, nextOpening)
+      ) {
+        prevById.delete(nextOpening.id);
+        const blockingChanged =
+          existing.base.open !== nextOpening.open ||
+          existing.base.direction !== nextOpening.direction ||
+          isOpeningPassable(existing.base) !== isOpeningPassable(nextOpening);
+        existing.base = nextOpening;
+        nextComponents.push(existing);
+        if (blockingChanged) {
           if (existing.worldBounds) {
             this.dirtyBounds.push(existing.worldBounds);
           } else {
             this.allDirty = true;
           }
-          existing.skPath.delete();
         }
-
-        if (built) {
-          nextComponents.push(built);
-          if (built.worldBounds) {
-            this.dirtyBounds.push(built.worldBounds);
-          } else {
-            this.allDirty = true;
-          }
-        }
+        continue;
       }
 
-      // Clean up removed openings and mark their old bounds dirty
-      for (const removed of prevById.values()) {
-        if (removed.worldBounds) {
-          this.dirtyBounds.push(removed.worldBounds);
+      const contours = ensureContours();
+      const built =
+        contours.length > 0
+          ? this.buildOpeningComponent(parent, contours, nextOpening)
+          : null;
+
+      if (existing) {
+        prevById.delete(nextOpening.id);
+        if (existing.worldBounds) {
+          this.dirtyBounds.push(existing.worldBounds);
         } else {
           this.allDirty = true;
         }
-        removed.skPath.delete();
       }
 
-      this.openings = nextComponents;
-    } finally {
-      if (drawingSkPath) {
-        (drawingSkPath as SkPath).delete();
+      if (built) {
+        nextComponents.push(built);
+        if (built.worldBounds) {
+          this.dirtyBounds.push(built.worldBounds);
+        } else {
+          this.allDirty = true;
+        }
       }
     }
+
+    for (const removed of prevById.values()) {
+      if (removed.worldBounds) {
+        this.dirtyBounds.push(removed.worldBounds);
+      } else {
+        this.allDirty = true;
+      }
+    }
+
+    this.openings = nextComponents;
   }
 
   private buildOpenings(drawing: Drawing): OpeningComponent[] {
@@ -184,52 +216,38 @@ export class OpeningActor extends Actor {
     if (openings.length === 0) {
       return [];
     }
-    const baseSkPath = PathHelpers.drawingToSkPath(
-      drawing,
-      this.reconciler.CanvasKit
-    );
-    if (!baseSkPath) {
+    const contours = WallHelpers.computeBaseLocalContours(drawing);
+    if (contours.length === 0) {
       return [];
     }
-
     const components: OpeningComponent[] = [];
-    try {
-      for (const opening of openings) {
-        const comp = this.buildOpeningComponent(drawing, baseSkPath, opening);
-        if (comp) {
-          components.push(comp);
-        }
+    for (const opening of openings) {
+      const comp = this.buildOpeningComponent(drawing, contours, opening);
+      if (comp) {
+        components.push(comp);
       }
-    } finally {
-      baseSkPath.delete();
     }
     return components;
   }
 
   private buildOpeningComponent(
     drawing: Drawing,
-    drawingSkPath: SkPath,
+    contours: readonly Contour2D[],
     opening: Opening
   ): OpeningComponent | null {
-    const segment = PathHelpers.getSkPathBetween(
-      this.reconciler.CanvasKit,
-      drawingSkPath,
+    const localPolyline = PathHelpers.getPolylineBetween(
+      contours,
       opening.start,
       opening.end
     );
-    if (!segment) {
+    if (!localPolyline || localPolyline.length < 2) {
       return null;
     }
 
     const transform = MathM.fromItem(drawing);
-    const centerInfo = PathHelpers.getSkPathCenterAndTangent(
-      this.reconciler.CanvasKit,
-      segment
-    );
-    const localEndpoints = PathHelpers.getSkPathEndpoints(
-      this.reconciler.CanvasKit,
-      segment
-    );
+    const worldPolyline = transformPointArray(transform, localPolyline);
+    const centerInfo = PathHelpers.getPolylineCenterAndTangent(localPolyline);
+    const localEndpoints = PathHelpers.getPolylineEndpoints(localPolyline);
     const worldEndpoints: [Vector2, Vector2] | null = localEndpoints
       ? [
           transformPoint(transform, localEndpoints[0]),
@@ -261,22 +279,22 @@ export class OpeningActor extends Actor {
       localNormal
     );
 
-    segment.stroke({
-      width: drawing.style.strokeWidth + 20,
-    });
-    segment.transform(...transform);
-    const rawBounds = segment.getBounds();
-    const worldBounds: AABB = {
-      minX: rawBounds[0],
-      minY: rawBounds[1],
-      maxX: rawBounds[2],
-      maxY: rawBounds[3],
-    };
+    const rawBounds = computePointsBounds(worldPolyline);
+    const pad = worldStrokeWidth * 0.5 + 20;
+    const worldBounds: AABB | null = rawBounds
+      ? {
+          minX: rawBounds.minX - pad,
+          minY: rawBounds.minY - pad,
+          maxX: rawBounds.maxX + pad,
+          maxY: rawBounds.maxY + pad,
+        }
+      : null;
 
     return {
       base: opening,
       wallId: drawing.id,
-      skPath: segment,
+      localPolyline,
+      worldPolyline,
       worldBounds,
       worldCenter,
       worldNormal,

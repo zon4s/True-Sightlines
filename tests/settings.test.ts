@@ -15,6 +15,7 @@ import {
   sanitizeDistanceFt,
 } from "../src/types/Settings";
 import { safeGetStorageItem, safeSetStorageItem } from "../src/util/storage";
+import { isSafeCssColor } from "../src/ui/dom";
 
 describe("Settings, bindings, and i18n", () => {
   it("sanitizes interaction distance with minimum 1 ft and no upper cap", () => {
@@ -113,12 +114,26 @@ describe("Settings, bindings, and i18n", () => {
       })
     ).toEqual(["doorBindings", "toolShortcuts"]);
 
-    expect(t("en", "tooFarWithLimit", { distance: 15, unit: "ft" })).toBe(
-      "Too far (max 15 ft)"
-    );
+    expect(t("en", "tooFar")).toBe("Too Far");
+    expect(t("ru", "tooFar")).toBe("Слишком далеко");
     expect(t("ru", "openingOverlapError")).toBe(
       "Нельзя разместить проём поверх существующего"
     );
+  });
+
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+  it("validates strict CSS color tokens in isSafeCssColor", () => {
+    expect(isSafeCssColor("#fff")).toBe(true);
+    expect(isSafeCssColor("#112233")).toBe(true);
+    expect(isSafeCssColor("#112233aa")).toBe(true);
+    expect(isSafeCssColor("rgb(10, 20, 30)")).toBe(true);
+    expect(isSafeCssColor("rgba(0, 0, 0, 0.5)")).toBe(true);
+    expect(isSafeCssColor("oklch(0.6 0.15 240)")).toBe(true);
+
+    expect(isSafeCssColor("#12345")).toBe(false);
+    expect(isSafeCssColor("rgb(url(x))")).toBe(false);
+    expect(isSafeCssColor("expression(alert(1))")).toBe(false);
+    expect(isSafeCssColor("red; background: url(x)")).toBe(false);
   });
 
   // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)

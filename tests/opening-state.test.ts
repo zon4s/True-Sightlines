@@ -156,5 +156,33 @@ describe("Opening state machine", () => {
     expect(hasOverlappingOpening(existing, 0, 40, 60)).toBe(true);
     expect(hasOverlappingOpening(existing, 0, 80, 120)).toBe(false);
     expect(hasOverlappingOpening(existing, 1, 20, 80)).toBe(false);
+
+    // Closed-contour seam wrap-around (perimeter = 800)
+    const seamExisting = [
+      createOpening(
+        "door",
+        { distance: 780, index: 0 },
+        { distance: 20, index: 0 },
+        "d-seam"
+      ),
+    ];
+    expect(
+      hasOverlappingOpening(seamExisting, 0, 790, 10, {
+        closed: true,
+        totalLength: 800,
+      })
+    ).toBe(true);
+    expect(
+      hasOverlappingOpening(seamExisting, 0, 0, 30, {
+        closed: true,
+        totalLength: 800,
+      })
+    ).toBe(true);
+    expect(
+      hasOverlappingOpening(seamExisting, 0, 20, 100, {
+        closed: true,
+        totalLength: 800,
+      })
+    ).toBe(false);
   });
 });

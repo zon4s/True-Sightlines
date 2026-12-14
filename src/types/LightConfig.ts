@@ -6,7 +6,7 @@ import { isPlainObject } from "../util/isPlainObject";
 
 export const DEFAULT_ATTENUATION_RADIUS = 12 * 150;
 export const MAX_ATTENUATION_RADIUS = 5000 * 150;
-export const DEFAULT_SOURCE_RADIUS = 25;
+export const DEFAULT_SOURCE_RADIUS = 12;
 export const DEFAULT_FALLOFF = 1;
 
 export interface LightConfig {

@@ -1,4 +1,5 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import type { Language } from "../types/Settings";
 
 export interface TranslationDictionary {
@@ -8,6 +9,12 @@ export interface TranslationDictionary {
   quickInteract: string;
   addLight: string;
   lightSettings: string;
+  lightAngleFull: string;
+  lightAngleCone: string;
+  lightEdgeHard: string;
+  lightEdgeSoft: string;
+  lightTypePrimary: string;
+  lightTypeSecondary: string;
   sightOpen: string;
   sightClosed: string;
   passageOpen: string;
@@ -65,7 +72,6 @@ export interface TranslationDictionary {
   bindingAltClick: string;
   resetDefaults: string;
   tooFar: string;
-  tooFarWithLimit: string;
   hotkeyConflictWarning: string;
   openingOverlapError: string;
   gmOnly: string;
@@ -78,6 +84,12 @@ const EN: TranslationDictionary = {
   quickInteract: "Quick Interact",
   addLight: "Add Light",
   lightSettings: "Light Settings",
+  lightAngleFull: "360 degrees",
+  lightAngleCone: "60 degree cone",
+  lightEdgeHard: "Hard edge",
+  lightEdgeSoft: "Soft edge",
+  lightTypePrimary: "Primary vision",
+  lightTypeSecondary: "Secondary light",
   open: "Open",
   closed: "Closed",
   sightOpen: "Sight Open",
@@ -136,7 +148,6 @@ const EN: TranslationDictionary = {
   bindingAltClick: "Alt + Click",
   resetDefaults: "Reset Defaults",
   tooFar: "Too Far",
-  tooFarWithLimit: "Too far (max {distance} {unit})",
   hotkeyConflictWarning: "Warning: duplicate hotkey or click bindings detected",
   openingOverlapError: "Cannot overlap an existing opening",
   gmOnly: "GM permissions required",
@@ -149,6 +160,12 @@ const RU: TranslationDictionary = {
   quickInteract: "Быстрое действие",
   addLight: "Добавить свет",
   lightSettings: "Настройки света",
+  lightAngleFull: "360 градусов",
+  lightAngleCone: "Конус 60 градусов",
+  lightEdgeHard: "Чёткий край",
+  lightEdgeSoft: "Мягкий край",
+  lightTypePrimary: "Основное зрение",
+  lightTypeSecondary: "Вторичный свет",
   open: "Открыто",
   closed: "Закрыто",
   sightOpen: "Обзор открыт",
@@ -207,7 +224,6 @@ const RU: TranslationDictionary = {
   bindingAltClick: "Alt + Клик",
   resetDefaults: "Сбросить настройки",
   tooFar: "Слишком далеко",
-  tooFarWithLimit: "Слишком далеко (макс. {distance} {unit})",
   hotkeyConflictWarning:
     "Внимание: обнаружены совпадающие привязки клавиш или кликов",
   openingOverlapError: "Нельзя разместить проём поверх существующего",

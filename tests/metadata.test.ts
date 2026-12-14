@@ -5,7 +5,13 @@ import {
   getPluginId,
   LEGACY_DYNAMIC_FOG_DOORS_KEY,
 } from "../src/util/getPluginId";
-import { createOpening, readOpenings } from "../src/types/Opening";
+import {
+  createOpening,
+  MAX_CONTOUR_DISTANCE,
+  MAX_CONTOUR_INDEX,
+  MAX_OPENINGS_PER_WALL,
+  readOpenings,
+} from "../src/types/Opening";
 import { MAX_ATTENUATION_RADIUS, parseLightConfig } from "../src/types/LightConfig";
 
 describe("Metadata & migration", () => {
@@ -126,5 +132,35 @@ describe("Metadata & migration", () => {
       outerAngle: 1,
       rotation: 270,
     });
+  });
+
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+  it("rejects out-of-bounds, degenerate openings and caps readOpenings at MAX_OPENINGS_PER_WALL", () => {
+    const valid = createOpening("door", { distance: 10, index: 0 }, { distance: 50, index: 0 }, "ok-1");
+    const negativeDist = createOpening("door", { distance: -5, index: 0 }, { distance: 50, index: 0 }, "neg");
+    const hugeDist = createOpening(
+      "door",
+      { distance: 0, index: 0 },
+      { distance: MAX_CONTOUR_DISTANCE + 1, index: 0 },
+      "huge"
+    );
+    const badIndex = createOpening(
+      "door",
+      { distance: 0, index: MAX_CONTOUR_INDEX + 1 },
+      { distance: 40, index: 0 },
+      "bad-idx"
+    );
+    const zeroLen = createOpening("door", { distance: 25, index: 0 }, { distance: 25, index: 0 }, "zero");
+
+    const parsed = readOpenings({
+      [getPluginId("openings")]: [valid, negativeDist, hugeDist, badIndex, zeroLen],
+    });
+    expect(parsed.map((o) => o.id)).toEqual(["ok-1"]);
+
+    const flood = Array.from({ length: MAX_OPENINGS_PER_WALL + 20 }, (_, i) =>
+      createOpening("door", { distance: i * 10, index: 0 }, { distance: i * 10 + 5, index: 0 }, `f-${i}`)
+    );
+    const capped = readOpenings({ [getPluginId("openings")]: flood });
+    expect(capped).toHaveLength(MAX_OPENINGS_PER_WALL);
   });
 });

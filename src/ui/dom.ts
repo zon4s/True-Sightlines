@@ -21,10 +21,17 @@ export interface SvgIconSpec {
 }
 
 const SAFE_COLOR_RE =
-  /^(#[0-9a-fA-F]{3,8}|(rgb|rgba|hsl|hsla|oklch|oklab)\([^;{}]+\))$/;
+  /^((#[0-9a-fA-F]{3,4}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8})|(rgb|rgba|hsl|hsla|oklch|oklab)\([0-9a-zA-Z.%\s,/+-]+\))$/;
 
 export function isSafeCssColor(value: string): boolean {
-  return SAFE_COLOR_RE.test(value.trim());
+  const trimmed = value.trim();
+  if (!SAFE_COLOR_RE.test(trimmed)) {
+    return false;
+  }
+  if (typeof CSS !== "undefined" && typeof CSS.supports === "function") {
+    return CSS.supports("color", trimmed);
+  }
+  return true;
 }
 
 export function applyObrTheme(theme: Theme): void {

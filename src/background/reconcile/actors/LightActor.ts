@@ -1,9 +1,15 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import { buildLight, isLight, Item, Light } from "@owlbear-rodeo/sdk";
 import { Actor } from "../Actor";
 import { Reconciler } from "../Reconciler";
-import { LightConfig, parseLightConfig } from "../../../types/LightConfig";
+import {
+  DEFAULT_SOURCE_RADIUS,
+  LightConfig,
+  parseLightConfig,
+} from "../../../types/LightConfig";
+import { computeTokenVisualCenter } from "../../util/playerTokens";
 
 export class LightActor extends Actor {
   private light: string;
@@ -21,10 +27,17 @@ export class LightActor extends Actor {
 
   update(parent: Item): void {
     const config = parseLightConfig(parent.metadata) ?? {};
+    const center = computeTokenVisualCenter(
+      parent,
+      this.reconciler.getGridDpi()
+    );
     this.reconciler.patcher.updateItems([
       this.light,
       (item) => {
         if (isLight(item)) {
+          if (item.position.x !== center.x || item.position.y !== center.y) {
+            item.position = center;
+          }
           this.applyLightConfig(parent, item, config);
         }
       },
@@ -33,11 +46,16 @@ export class LightActor extends Actor {
 
   private parentToLight(parent: Item): Light {
     const config = parseLightConfig(parent.metadata) ?? {};
+    const center = computeTokenVisualCenter(
+      parent,
+      this.reconciler.getGridDpi()
+    );
     const light = buildLight()
       .attachedTo(parent.id)
-      .position(parent.position)
+      .position(center)
       .rotation(parent.rotation)
       .visible(parent.visible)
+      .sourceRadius(DEFAULT_SOURCE_RADIUS)
       .disableAttachmentBehavior(["SCALE", "COPY"])
       .build();
 

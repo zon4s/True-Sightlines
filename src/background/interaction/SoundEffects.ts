@@ -28,7 +28,9 @@ export function playLockedSound(): void {
   if (ctx.state === "suspended") {
     void ctx.resume().then(
       () => triggerLatchTone(ctx),
-      () => undefined
+      (err) => {
+        console.warn("[True Sightlines] AudioContext resume blocked:", err);
+      }
     );
     return;
   }

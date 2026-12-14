@@ -1,20 +1,22 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, {
   buildPath,
   buildShape,
   isPath,
   Item,
+  Math2,
   MathM,
   Path,
   ToolEvent,
   Vector2,
 } from "@owlbear-rodeo/sdk";
-import { CanvasKit, Path as SkPath } from "canvaskit-wasm";
 import { t } from "../i18n/translations";
 import { Drawing, isDrawing } from "../types/Drawing";
 import {
   createOpening,
+  deleteWallOpeningMetadata,
   hasOverlappingOpening,
   isWindowKind,
   OpeningKind,
@@ -29,17 +31,22 @@ import {
 import { getMetadata } from "../util/getMetadata";
 import { getPluginId } from "../util/getPluginId";
 import { openOpeningPopover } from "./interaction/PlayerInteractionController";
+import { Reconciler } from "./reconcile/Reconciler";
+import { Contour2D } from "./util/ContourGeometry";
 import { inverseTransformPoint, transformPoint } from "./util/math";
 import { PathHelpers, PathIntersection } from "./util/PathHelpers";
+import { WallHelpers } from "./util/WallHelpers";
 
 import doorModeIcon from "../assets/door-mode.svg";
 import windowModeIcon from "../assets/window-mode.svg";
 
 const MIN_INTERSECTION_DISTANCE = 75;
+const MIN_WORLD_OPENING_LENGTH = 2;
 
 type OpeningIntersection = PathIntersection & { world: Vector2 };
 
 export interface OpeningModesOptions {
+  reconciler: Reconciler;
   getGmControls: () => GmControlsSettings;
   getLanguage: () => Language;
 }
@@ -49,16 +56,17 @@ export interface OpeningModesController {
 }
 
 // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export async function createOpeningModes(
-  CanvasKit: CanvasKit,
   options: OpeningModesOptions
 ): Promise<OpeningModesController> {
-  const { getGmControls, getLanguage } = options;
+  const { reconciler, getGmControls, getLanguage } = options;
 
   let startId: string | null = null;
   let endId: string | null = null;
   let subpathId: string | null = null;
-  let target: { id: string; skPath: SkPath; item: Drawing } | null = null;
+  let target: { id: string; contours: Contour2D[]; item: Drawing } | null =
+    null;
   let startHit: OpeningIntersection | null = null;
   let endHit: OpeningIntersection | null = null;
   let lastStartPos: Vector2 | null = null;
@@ -73,18 +81,19 @@ export async function createOpeningModes(
   function getIntersection(
     pointerPosition: Vector2
   ): OpeningIntersection | null {
-    if (!target) {
+    if (!target || target.contours.length === 0) {
       return null;
     }
     const transform = MathM.fromItem(target.item);
-    const intersection = PathHelpers.getSkPathIntersection(
-      CanvasKit,
-      target.skPath,
+    const intersection = PathHelpers.getContoursIntersection(
+      target.contours,
       inverseTransformPoint(transform, pointerPosition)
     );
+    const world = transformPoint(transform, intersection.point);
     return {
       ...intersection,
-      world: transformPoint(transform, intersection.point),
+      distance: Math2.distance(world, pointerPosition),
+      world,
     };
   }
 
@@ -123,16 +132,20 @@ export async function createOpeningModes(
       event.target.layer === "FOG" &&
       isDrawing(event.target)
     ) {
-      if (!target || event.target.id !== target.id) {
-        target?.skPath.delete();
-        const skPath = PathHelpers.drawingToSkPath(event.target, CanvasKit);
-        target = skPath
-          ? {
-              id: event.target.id,
-              skPath,
-              item: event.target,
-            }
-          : null;
+      if (
+        !target ||
+        event.target.id !== target.id ||
+        event.target.lastModified !== target.item.lastModified
+      ) {
+        const contours = WallHelpers.computeBaseLocalContours(event.target);
+        target =
+          contours.length > 0
+            ? {
+                id: event.target.id,
+                contours,
+                item: event.target,
+              }
+            : null;
       }
 
       const snappedPos = await OBR.scene.grid.snapPosition(
@@ -185,7 +198,6 @@ export async function createOpeningModes(
       const oldId = startId;
       startId = null;
       lastStartPos = null;
-      target?.skPath.delete();
       target = null;
       await OBR.scene.local.deleteItems([oldId]);
     }
@@ -254,7 +266,7 @@ export async function createOpeningModes(
               startHit &&
               endHit
             ) {
-              updateSubpathCommands(item, target.skPath, startHit, endHit);
+              updateSubpathCommands(item, target.contours, startHit, endHit);
             }
           }
         });
@@ -266,13 +278,12 @@ export async function createOpeningModes(
 
   function updateSubpathCommands(
     path: Path,
-    skPath: SkPath,
+    contours: readonly Contour2D[],
     start: OpeningIntersection,
     end: OpeningIntersection
   ): void {
     const commands = PathHelpers.getCommandsBetween(
-      CanvasKit,
-      skPath,
+      contours,
       start.contour,
       end.contour
     );
@@ -299,9 +310,9 @@ export async function createOpeningModes(
     if (!openingId) {
       return null;
     }
-    const parent = (
-      await OBR.scene.items.getItems([overlayTarget.attachedTo])
-    )[0];
+    const parent =
+      reconciler.getItem(overlayTarget.attachedTo) ??
+      (await OBR.scene.items.getItems([overlayTarget.attachedTo]))[0];
     if (!parent) {
       return null;
     }
@@ -314,9 +325,9 @@ export async function createOpeningModes(
       getPluginId("light-overlay") in overlayTarget.metadata &&
       overlayTarget.attachedTo
     ) {
-      const parent = (
-        await OBR.scene.items.getItems([overlayTarget.attachedTo])
-      )[0];
+      const parent =
+        reconciler.getItem(overlayTarget.attachedTo) ??
+        (await OBR.scene.items.getItems([overlayTarget.attachedTo]))[0];
       if (parent) {
         return parent;
       }
@@ -337,23 +348,6 @@ export async function createOpeningModes(
     await updateWallOpeningMetadata(parent.id, openingId, action, "GM");
   }
 
-  async function deleteOpening(
-    parent: Item,
-    openingId: string
-  ): Promise<void> {
-    await OBR.scene.items.updateItems([parent.id], (items) => {
-      const item = items[0];
-      if (!item) {
-        return;
-      }
-      const openings = readOpenings(item.metadata);
-      const next = openings.filter((o) => o.id !== openingId);
-      if (next.length !== openings.length) {
-        item.metadata[getPluginId("openings")] = next;
-      }
-    });
-  }
-
   async function clearControls(): Promise<void> {
     queuedMoveEvent = null;
     queuedDragMoveEvent = null;
@@ -368,7 +362,6 @@ export async function createOpeningModes(
     startId = null;
     startHit = null;
     endHit = null;
-    target?.skPath.delete();
     target = null;
     if (toDelete.length > 0) {
       await OBR.scene.local.deleteItems(toDelete);
@@ -422,7 +415,7 @@ export async function createOpeningModes(
           const gm = getGmControls();
 
           if (matchesMouseBinding(event, gm.deleteOpening)) {
-            await deleteOpening(parent, openingId);
+            await deleteWallOpeningMetadata(parent.id, openingId);
             return;
           }
 
@@ -471,7 +464,10 @@ export async function createOpeningModes(
         }
         const openingRef = await getAttachedOpening(event.target);
         if (openingRef) {
-          await deleteOpening(openingRef.parent, openingRef.openingId);
+          await deleteWallOpeningMetadata(
+            openingRef.parent.id,
+            openingRef.openingId
+          );
         }
       },
       onToolMove(_, event) {
@@ -513,8 +509,10 @@ export async function createOpeningModes(
           target &&
           startHit &&
           endHit &&
-          Math.abs(startHit.contour.distance - endHit.contour.distance) >= 2
+          Math2.distance(startHit.world, endHit.world) >= MIN_WORLD_OPENING_LENGTH &&
+          Math.abs(startHit.contour.distance - endHit.contour.distance) >= 1e-3
         ) {
+          const contourMeta = target.contours[startHit.contour.index];
           let overlapped = false;
           await OBR.scene.items.updateItems([target.item.id], (items) => {
             const item = items[0];
@@ -527,7 +525,13 @@ export async function createOpeningModes(
                 openings,
                 startHit!.contour.index,
                 startHit!.contour.distance,
-                endHit!.contour.distance
+                endHit!.contour.distance,
+                contourMeta
+                  ? {
+                      closed: contourMeta.closed,
+                      totalLength: contourMeta.totalLength,
+                    }
+                  : undefined
               )
             ) {
               overlapped = true;

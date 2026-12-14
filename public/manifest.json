@@ -4,7 +4,7 @@
   "manifest_version": 1,
   "author": "True Sightlines Contributors",
   "icon": "/True-Sightlines/icon.svg",
-  "description": "Fast dynamic fog with doors, windows, interaction distance limits, and movement blocking",
+  "description": "Add dynamic fog and interactive doors & windows that players can control directly on the map",
   "background_url": "/True-Sightlines/background.html",
   "action": {
     "title": "True Sightlines",

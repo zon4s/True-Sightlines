@@ -1,7 +1,6 @@
 // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-import path from "path";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import CanvasKitInit, { CanvasKit } from "canvaskit-wasm/bin/canvaskit";
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const localMocks = vi.hoisted(() => {
   const readyCallbacks: Array<(ready: boolean) => void> = [];
@@ -47,12 +46,14 @@ vi.mock("@owlbear-rodeo/sdk", async (importOriginal) => {
 import {
   buildCurve,
   buildLine,
+  buildShape,
   Command,
   Item,
   Vector2,
   Wall,
 } from "@owlbear-rodeo/sdk";
 import { PathHelpers } from "../src/background/util/PathHelpers";
+import { WallHelpers } from "../src/background/util/WallHelpers";
 import { createOpening } from "../src/types/Opening";
 import { getPluginId } from "../src/util/getPluginId";
 import {
@@ -65,15 +66,6 @@ import { OpeningReactor } from "../src/background/reconcile/reactors/OpeningReac
 import { WallReactor } from "../src/background/reconcile/reactors/WallReactor";
 import { OpeningOverlayReactor } from "../src/background/reconcile/reactors/OpeningOverlayReactor";
 
-let ck: CanvasKit;
-
-beforeAll(async () => {
-  ck = await CanvasKitInit({
-    locateFile: (file: string) =>
-      path.resolve(__dirname, "../node_modules/canvaskit-wasm/bin", file),
-  });
-});
-
 beforeEach(() => {
   localMocks.readyCallbacks.length = 0;
   localMocks.itemCallbacks.length = 0;
@@ -84,16 +76,9 @@ beforeEach(() => {
   localMocks.getItems.mockResolvedValue([]);
 });
 
-describe("CanvasKit paths, WallActor, OpeningActor, and OpeningOverlayActor", () => {
-  it("exposes required CanvasKit APIs from canvaskit-wasm/bin/canvaskit", () => {
-    expect(ck.PathOp.Difference).toBeDefined();
-    expect(typeof ck.Path.prototype.stroke).toBe("function");
-    expect(typeof ck.ContourMeasureIter).toBe("function");
-  });
-
+describe("Pure-TS Contour Geometry, WallActor, OpeningActor, and OpeningOverlayActor", () => {
   it("samples the final endpoint of path commands without off-by-one truncation", () => {
     const quadPts = PathHelpers.samplePathCommands(
-      ck,
       [
         [Command.MOVE, 0, 0],
         [Command.QUAD, 50, 80, 100, 0],
@@ -148,7 +133,7 @@ describe("CanvasKit paths, WallActor, OpeningActor, and OpeningOverlayActor", ()
 
     expect(getGeometrySignature(curve1)).not.toBe(getGeometrySignature(curve2));
 
-    const reconciler = new Reconciler(ck);
+    const reconciler = new Reconciler();
     const actor = new OpeningActor(reconciler, curve1);
     expect(actor.openings).toHaveLength(1);
     expect(actor.openings[0].wallStrokeWidth).toBeCloseTo(20);
@@ -184,7 +169,7 @@ describe("CanvasKit paths, WallActor, OpeningActor, and OpeningOverlayActor", ()
 
     localMocks.getItems.mockResolvedValue([wall1, wall2] as never);
 
-    const reconciler = new Reconciler(ck);
+    const reconciler = new Reconciler();
     reconciler.register(new OpeningReactor(reconciler));
     reconciler.register(new WallReactor(reconciler));
     localMocks.readyCallbacks[0](true);
@@ -252,7 +237,7 @@ describe("CanvasKit paths, WallActor, OpeningActor, and OpeningOverlayActor", ()
 
     localMocks.getItems.mockResolvedValue([wall] as never);
 
-    const reconciler = new Reconciler(ck);
+    const reconciler = new Reconciler();
     reconciler.register(new OpeningOverlayReactor(reconciler));
     localMocks.readyCallbacks[0](true);
     await new Promise((r) => setTimeout(r, 0));
@@ -283,6 +268,97 @@ describe("CanvasKit paths, WallActor, OpeningActor, and OpeningOverlayActor", ()
     for (const keptId of op2Ids) {
       expect(deletedIds).not.toContain(keptId);
     }
+
+    reconciler.delete();
+  });
+
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+  it("builds pure-TS wall ribbons for standard shapes and handles closed-contour seam wrap-around", () => {
+    const shapeTypes = ["RECTANGLE", "CIRCLE", "TRIANGLE", "HEXAGON"] as const;
+    for (const shapeType of shapeTypes) {
+      const shape = buildShape()
+        .id(`shape-${shapeType}`)
+        .layer("FOG")
+        .shapeType(shapeType)
+        .position({ x: 0, y: 0 })
+        .width(200)
+        .height(200)
+        .strokeWidth(10)
+        .build();
+      const { worldPolylines } = WallHelpers.drawingToPolylines(shape, [], () => false);
+      expect(worldPolylines.length).toBeGreaterThanOrEqual(1);
+      expect(worldPolylines[0].length).toBeGreaterThanOrEqual(4);
+    }
+
+    // Open passable door wrapping around RECTANGLE seam (distance = 0 on 800px perimeter)
+    const seamDoor = {
+      ...createOpening("door", { distance: 780, index: 0 }, { distance: 20, index: 0 }, "seam-door"),
+      open: true,
+      passable: true,
+    };
+    const rectWithSeamDoor = buildShape()
+      .id("rect-seam")
+      .layer("FOG")
+      .shapeType("RECTANGLE")
+      .position({ x: 0, y: 0 })
+      .width(200)
+      .height(200)
+      .strokeWidth(10)
+      .metadata({ [getPluginId("openings")]: [seamDoor] })
+      .build();
+
+    const reconciler = new Reconciler();
+    const openingActor = new OpeningActor(reconciler, rectWithSeamDoor);
+    expect(openingActor.openings).toHaveLength(1);
+    const subtracted = WallHelpers.drawingToPolylines(
+      rectWithSeamDoor,
+      openingActor.openings,
+      () => true
+    );
+    expect(subtracted.worldPolylines).toHaveLength(1);
+    openingActor.delete();
+    reconciler.delete();
+  });
+
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+  it("emits persistent blocking portal wall for two-way sight-open passage-blocked window", async () => {
+    const sightOnlyWindow = {
+      ...createOpening("window", { distance: 60, index: 0 }, { distance: 140, index: 0 }, "win-1"),
+      open: true,
+      passable: false,
+    };
+    const wall = buildLine()
+      .id("wall-win")
+      .layer("FOG")
+      .startPosition({ x: 0, y: 0 })
+      .endPosition({ x: 200, y: 0 })
+      .strokeWidth(10)
+      .metadata({ [getPluginId("openings")]: [sightOnlyWindow] })
+      .build();
+
+    localMocks.getItems.mockResolvedValue([wall] as never);
+
+    const reconciler = new Reconciler();
+    reconciler.register(new OpeningReactor(reconciler));
+    const wallReactor = new WallReactor(reconciler);
+    reconciler.register(wallReactor);
+    localMocks.readyCallbacks[0](true);
+    await new Promise((r) => setTimeout(r, 0));
+    await reconciler.patcher.whenSubmitted();
+
+    const addedWalls = localMocks.addItems.mock.calls.flatMap(
+      (c) => (c as unknown as [Item[]])[0]
+    ) as Wall[];
+    const barrierWall = addedWalls.find(
+      (w) => w.blocking === true && w.doubleSided === false && w.points.length === 2
+    );
+    expect(barrierWall).toBeDefined();
+
+    const handles = wallReactor.getOneWayWallHandles();
+    expect(handles).toHaveLength(1);
+    expect(handles[0].dynamicTwoWaySightBarrier).toBe(true);
+    expect(handles[0].blocking).toBe(true);
+    expect(handles[0].passable).toBe(false);
 
     reconciler.delete();
   });

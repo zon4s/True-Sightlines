@@ -1,9 +1,10 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import { Patcher } from "./Patcher";
 import { Reactor } from "./Reactor";
 import OBR, { Item } from "@owlbear-rodeo/sdk";
-import { CanvasKit } from "canvaskit-wasm";
+import { isTokenLayer } from "../util/playerTokens";
 import { LightReactor } from "./reactors/LightReactor";
 import { OpeningReactor } from "./reactors/OpeningReactor";
 import { SelfLightReactor } from "./reactors/SelfLightReactor";
@@ -16,10 +17,6 @@ export interface ReconcileSummary {
   wallsChanged: boolean;
   tokensChanged: boolean;
   sceneReset: boolean;
-}
-
-function isTokenItem(item: Item): boolean {
-  return item.layer === "CHARACTER" || item.layer === "MOUNT";
 }
 
 function hasTokenChanged(prev: Item, next: Item): boolean {
@@ -37,7 +34,6 @@ function hasTokenChanged(prev: Item, next: Item): boolean {
 }
 
 export class Reconciler {
-  CanvasKit: CanvasKit;
   private reactors: Reactor[] = [];
   private prevItems: Map<string, Item> = new Map();
   private afterReconcileListeners: Set<
@@ -47,16 +43,25 @@ export class Reconciler {
   private ready = false;
   private sceneGeneration = 0;
   private role: "GM" | "PLAYER" = "PLAYER";
+  private gridDpi = 150;
 
   patcher: Patcher = new Patcher();
 
-  constructor(CanvasKit: CanvasKit) {
-    this.CanvasKit = CanvasKit;
+  constructor() {
     OBR.scene.isReady().then(this.handleSceneReady);
     this.subscriptions.push(
       OBR.scene.items.onChange(this.reconcile),
       OBR.scene.onReadyChange(this.handleSceneReady)
     );
+    if (OBR.scene.grid?.onChange) {
+      this.subscriptions.push(
+        OBR.scene.grid.onChange((grid) => {
+          if (typeof grid?.dpi === "number" && Number.isFinite(grid.dpi) && grid.dpi > 0) {
+            this.gridDpi = grid.dpi;
+          }
+        })
+      );
+    }
   }
 
   delete() {
@@ -64,15 +69,30 @@ export class Reconciler {
     for (const unsubscribe of this.subscriptions) {
       unsubscribe();
     }
+    this.subscriptions.length = 0;
     this.afterReconcileListeners.clear();
     for (const reactor of this.reactors) {
       reactor.delete();
     }
-    this.patcher.submitChanges();
+    void this.patcher.submitChanges().catch((err) => {
+      console.error("[True Sightlines] Patcher flush on delete failed:", err);
+    });
   }
 
   getItems(): Item[] {
     return [...this.prevItems.values()];
+  }
+
+  getItem(id: string): Item | undefined {
+    return this.prevItems.get(id);
+  }
+
+  getItemsMap(): ReadonlyMap<string, Item> {
+    return this.prevItems;
+  }
+
+  getGridDpi(): number {
+    return this.gridDpi;
   }
 
   isReady(): boolean {
@@ -102,6 +122,19 @@ export class Reconciler {
     this.ready = ready;
     this.patcher.setReady(ready);
     if (ready) {
+      if (OBR.scene.grid?.getDpi) {
+        void OBR.scene.grid.getDpi().then((dpi) => {
+          if (
+            this.ready &&
+            gen === this.sceneGeneration &&
+            typeof dpi === "number" &&
+            Number.isFinite(dpi) &&
+            dpi > 0
+          ) {
+            this.gridDpi = dpi;
+          }
+        });
+      }
       void OBR.scene.items.getItems().then((items) => {
         if (this.ready && gen === this.sceneGeneration) {
           this.reconcile(items);
@@ -137,7 +170,7 @@ export class Reconciler {
 
     for (const item of items) {
       nextMap.set(item.id, item);
-      if (isTokenItem(item)) {
+      if (isTokenLayer(item.layer)) {
         const prev = this.prevItems.get(item.id);
         if (!prev || hasTokenChanged(prev, item)) {
           tokensChanged = true;
@@ -149,7 +182,7 @@ export class Reconciler {
     for (const [id, prev] of this.prevItems.entries()) {
       if (!nextMap.has(id)) {
         deletedPrevItems.push(prev);
-        if (isTokenItem(prev)) {
+        if (isTokenLayer(prev.layer)) {
           tokensChanged = true;
         }
       }
@@ -173,7 +206,9 @@ export class Reconciler {
       }
     }
 
-    this.patcher.submitChanges();
+    void this.patcher.submitChanges().catch((err) => {
+      console.error("[True Sightlines] Reconcile submit failed:", err);
+    });
     this.prevItems = nextMap;
 
     const summary: ReconcileSummary = {
@@ -202,7 +237,9 @@ export class Reconciler {
       reactor.process(added, [], []);
     }
 
-    this.patcher.submitChanges();
+    void this.patcher.submitChanges().catch((err) => {
+      console.error("[True Sightlines] Register submit failed:", err);
+    });
   }
 
   unregister(...reactors: Reactor[]) {
@@ -213,7 +250,9 @@ export class Reconciler {
         reactor.delete();
       }
     }
-    this.patcher.submitChanges();
+    void this.patcher.submitChanges().catch((err) => {
+      console.error("[True Sightlines] Unregister submit failed:", err);
+    });
   }
 
   find<R extends Reactor>(reactor: new (...args: never[]) => R): R | null {

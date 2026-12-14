@@ -1,5 +1,6 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import {
   buildWall,
   isWall,
@@ -12,11 +13,13 @@ import { Actor } from "../Actor";
 import { Reconciler } from "../Reconciler";
 import { Drawing, isDrawing } from "../../../types/Drawing";
 import { isOpeningPassable, Opening } from "../../../types/Opening";
-import { transformPoint } from "../../util/math";
+import { Contour2D } from "../../util/ContourGeometry";
+import { transformPoint, transformPointArray } from "../../util/math";
 import { OpeningComponent, WallHelpers } from "../../util/WallHelpers";
 import {
   AABB,
-  extendSegment,
+  extendPolyline,
+  extractWallCornerWaypoints,
   getAllowedDirectionVector,
   polylinesToSegments,
   segmentBounds,
@@ -33,8 +36,11 @@ export interface OneWayWallHandle {
   wallId: string;
   center: Vector2;
   allowedDir: Vector2;
+  baseNormal?: Vector2;
+  localPoints: Vector2[];
   passable: boolean;
   blocking: boolean;
+  dynamicTwoWaySightBarrier?: boolean;
 }
 
 interface WallSpec {
@@ -58,7 +64,9 @@ interface OneWayWallSpec {
   blocking: boolean;
   center: Vector2;
   allowedDir: Vector2;
+  baseNormal?: Vector2;
   passable: boolean;
+  dynamicTwoWaySightBarrier?: boolean;
 }
 
 // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
@@ -78,6 +86,26 @@ export function orientOneWayEndpoints(
   return [a, b];
 }
 
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+export function orientOneWayPolyline(
+  points: readonly Vector2[],
+  allowedDir: Vector2
+): Vector2[] {
+  if (points.length < 2) {
+    return [...points];
+  }
+  const a = points[0];
+  const b = points[points.length - 1];
+  const ex = b.x - a.x;
+  const ey = b.y - a.y;
+  const passX = -ey;
+  const passY = ex;
+  if (passX * allowedDir.x + passY * allowedDir.y < 0) {
+    return [...points].reverse();
+  }
+  return [...points];
+}
+
 function getSubtractionSignature(
   baseSignature: string,
   ownOpenings: OpeningComponent[]
@@ -87,8 +115,12 @@ function getSubtractionSignature(
     if (!shouldSubtractOpening(op.base)) {
       continue;
     }
+    const passMode =
+      op.base.direction === "both" && op.base.open && isOpeningPassable(op.base)
+        ? 1
+        : 0;
     parts.push(
-      `${op.base.id}:${op.base.start.index}:${op.base.start.distance}:${op.base.end.index}:${op.base.end.distance}`
+      `${op.base.id}:${op.base.start.index}:${op.base.start.distance}:${op.base.end.index}:${op.base.end.distance}:${passMode}`
     );
   }
   return parts.join("|");
@@ -98,22 +130,77 @@ function getTransformKey(drawing: Drawing): string {
   return `${drawing.position.x},${drawing.position.y},${drawing.rotation},${drawing.scale.x},${drawing.scale.y}`;
 }
 
+function hashPointsKey(points: readonly Vector2[]): string {
+  return points.map((p) => `${p.x},${p.y}`).join(";");
+}
+
+function pushPolylineSegments(
+  out: Segment2D[],
+  points: readonly Vector2[],
+  allowedDir?: Vector2
+): void {
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6) {
+      continue;
+    }
+    out.push({
+      a,
+      b,
+      bounds: segmentBounds(a, b),
+      allowedDir,
+    });
+  }
+}
+
+function filterOpeningJambWaypoints(
+  candidates: readonly Vector2[],
+  subtractedOpenings: readonly OpeningComponent[]
+): Vector2[] {
+  if (subtractedOpenings.length === 0) {
+    return [...candidates];
+  }
+  return candidates.filter((pt) => {
+    for (const op of subtractedOpenings) {
+      if (!op.worldEndpoints) {
+        continue;
+      }
+      const radiusSq = (op.wallStrokeWidth + 24) ** 2;
+      for (const ep of op.worldEndpoints) {
+        const dx = pt.x - ep.x;
+        const dy = pt.y - ep.y;
+        if (dx * dx + dy * dy <= radiusSq) {
+          return false;
+        }
+      }
+    }
+    return true;
+  });
+}
+
 export class WallActor extends Actor {
   private walls: string[] = [];
   private portalWalls: Map<string, PortalWallRecord> = new Map();
   private openingReactor: OpeningReactor;
   private cachedBaseSignature = "";
-  private cachedBaseLocalPolylines: Vector2[][] = [];
+  private cachedBaseContours: Contour2D[] = [];
   private cachedSubtractionSignature = "";
   private cachedDoubleSidedSpecs: WallSpec[] = [];
   private cachedSolidWallSegments: Segment2D[] = [];
   private cachedSolidWallPolylines: Vector2[][] = [];
+  private cachedCornerWaypoints: Vector2[] = [];
+  private cachedOpenLineEndpoints: Vector2[] = [];
+  private cachedMaxStrokeWidth = 10;
 
   worldBounds: AABB | null = null;
   visionSegments: Segment2D[] = [];
   movementSegments: Segment2D[] = [];
   solidWallSegments: Segment2D[] = [];
   solidWallPolylines: Vector2[][] = [];
+  cornerWaypoints: Vector2[] = [];
+  openLineEndpoints: Vector2[] = [];
+  maxStrokeWidth = 10;
   oneWayHandles: OneWayWallHandle[] = [];
 
   constructor(reconciler: Reconciler, parent: Item) {
@@ -124,10 +211,7 @@ export class WallActor extends Actor {
     }
     this.openingReactor = openingReactor;
     if (isDrawing(parent)) {
-      this.worldBounds = WallHelpers.computeDrawingWorldBounds(
-        parent,
-        this.reconciler.CanvasKit
-      );
+      this.worldBounds = WallHelpers.computeDrawingWorldBounds(parent);
       const { doubleSided, portalItems, portalSpecs } =
         this.buildWallsAndSegments(parent);
       this.walls = doubleSided.map((item) => item.id);
@@ -141,6 +225,8 @@ export class WallActor extends Actor {
 
   delete(): void {
     this.oneWayHandles = [];
+    this.cornerWaypoints = [];
+    this.openLineEndpoints = [];
     const portalIds = [...this.portalWalls.values()].map((rec) => rec.wallId);
     this.portalWalls.clear();
     const allIds = [...this.walls, ...portalIds];
@@ -156,10 +242,7 @@ export class WallActor extends Actor {
 
     const nextBaseSig = getGeometrySignature(parent);
     if (nextBaseSig !== this.cachedBaseSignature || !this.worldBounds) {
-      this.worldBounds = WallHelpers.computeDrawingWorldBounds(
-        parent,
-        this.reconciler.CanvasKit
-      );
+      this.worldBounds = WallHelpers.computeDrawingWorldBounds(parent);
     }
 
     const {
@@ -169,6 +252,9 @@ export class WallActor extends Actor {
       movementSegments,
       solidWallSegments,
       solidWallPolylines,
+      cornerWaypoints,
+      openLineEndpoints,
+      maxStrokeWidth,
       solidWallsDirty,
     } = this.computeGeometry(parent, nextBaseSig);
 
@@ -176,6 +262,9 @@ export class WallActor extends Actor {
     this.movementSegments = movementSegments;
     this.solidWallSegments = solidWallSegments;
     this.solidWallPolylines = solidWallPolylines;
+    this.cornerWaypoints = cornerWaypoints;
+    this.openLineEndpoints = openLineEndpoints;
+    this.maxStrokeWidth = maxStrokeWidth;
 
     if (solidWallsDirty) {
       this.syncWallGroup(parent, this.walls, doubleSidedSpecs, true);
@@ -198,8 +287,11 @@ export class WallActor extends Actor {
         wallId: record.wallId,
         center: spec.center,
         allowedDir: spec.allowedDir,
+        baseNormal: spec.baseNormal,
+        localPoints: spec.points,
         passable: spec.passable,
         blocking: record.blocking,
+        dynamicTwoWaySightBarrier: spec.dynamicTwoWaySightBarrier,
       });
     }
     return handles;
@@ -315,6 +407,7 @@ export class WallActor extends Actor {
   }
 
   // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   private computeGeometry(
     drawing: Drawing,
     baseSig: string
@@ -325,29 +418,45 @@ export class WallActor extends Actor {
     movementSegments: Segment2D[];
     solidWallSegments: Segment2D[];
     solidWallPolylines: Vector2[][];
+    cornerWaypoints: Vector2[];
+    openLineEndpoints: Vector2[];
+    maxStrokeWidth: number;
     solidWallsDirty: boolean;
   } {
     const ownOpenings = this.openingReactor
       .getOpenings()
       .filter((op) => op.wallId === drawing.id);
 
+    const drawingTransform = MathM.fromItem(drawing);
     if (baseSig !== this.cachedBaseSignature) {
       this.cachedBaseSignature = baseSig;
-      this.cachedBaseLocalPolylines = WallHelpers.computeBaseLocalPolylines(
-        drawing,
-        this.reconciler.CanvasKit
-      );
+      this.cachedBaseContours = WallHelpers.computeBaseLocalContours(drawing);
+      const openEnds: Vector2[] = [];
+      for (const contour of this.cachedBaseContours) {
+        if (!contour.closed && contour.points.length >= 2) {
+          openEnds.push(
+            transformPoint(drawingTransform, contour.points[0]),
+            transformPoint(
+              drawingTransform,
+              contour.points[contour.points.length - 1]
+            )
+          );
+        }
+      }
+      this.cachedOpenLineEndpoints = openEnds;
+      const sx = Math.hypot(drawingTransform[0], drawingTransform[3]);
+      const sy = Math.hypot(drawingTransform[1], drawingTransform[4]);
+      this.cachedMaxStrokeWidth =
+        drawing.style.strokeWidth * Math.max(0.25, sx, sy);
     }
 
     const subSig = getSubtractionSignature(baseSig, ownOpenings);
     const solidWallsDirty = subSig !== this.cachedSubtractionSignature;
     if (solidWallsDirty) {
       this.cachedSubtractionSignature = subSig;
-      const vision = WallHelpers.subtractOpeningsFromPolylines(
+      const vision = WallHelpers.subtractOpeningsFromContours(
         drawing,
-        this.cachedBaseLocalPolylines,
-        this.worldBounds,
-        this.reconciler.CanvasKit,
+        this.cachedBaseContours,
         ownOpenings,
         shouldSubtractOpening
       );
@@ -360,34 +469,56 @@ export class WallActor extends Actor {
         vision.worldPolylines,
         true
       );
+      const subtractedOpenings = ownOpenings.filter((op) =>
+        shouldSubtractOpening(op.base)
+      );
+      this.cachedCornerWaypoints = filterOpeningJambWaypoints(
+        extractWallCornerWaypoints(vision.worldPolylines),
+        subtractedOpenings
+      );
     }
 
     const solidWallSegments = this.cachedSolidWallSegments;
     const visionSegments = [...solidWallSegments];
     const movementSegments: Segment2D[] = [];
     const portalSpecs: OneWayWallSpec[] = [];
-    const drawingTransform = MathM.fromItem(drawing);
     const invDrawingTransform = MathM.inverse(drawingTransform);
 
     for (const op of ownOpenings) {
-      if (!op.worldEndpoints) {
+      if (op.worldPolyline.length < 2 || !op.worldEndpoints) {
         continue;
       }
 
       if (op.base.direction === "both") {
-        // Two-way open windows with blocked passage need explicit movement blocking.
+        // Two-way open windows with blocked passage need both fallback movement segments
+        // and a dynamic transparent local Wall (doubleSided: false, blocking: true) oriented away from player tokens.
         if (op.base.open && !isOpeningPassable(op.base)) {
-          const seamPad = Math.max(12, op.wallStrokeWidth * 0.5 + 8);
-          const [ea, eb] = extendSegment(
-            op.worldEndpoints[0],
-            op.worldEndpoints[1],
-            seamPad
-          );
-          movementSegments.push({
-            a: ea,
-            b: eb,
-            bounds: segmentBounds(ea, eb),
-          });
+          const seamPad = Math.max(12, op.wallStrokeWidth * 0.5 + 10);
+          const extendedWorld = extendPolyline(op.worldPolyline, seamPad);
+          pushPolylineSegments(movementSegments, extendedWorld);
+
+          if (op.worldNormal && op.worldCenter) {
+            const orientedWorld = orientOneWayPolyline(
+              extendedWorld,
+              op.worldNormal
+            );
+            const localPoints = transformPointArray(
+              invDrawingTransform,
+              orientedWorld
+            );
+            portalSpecs.push({
+              openingId: op.base.id,
+              points: localPoints,
+              pointsKey: hashPointsKey(localPoints),
+              doubleSided: false,
+              blocking: this.reconciler.getRole() === "PLAYER",
+              center: op.worldCenter,
+              allowedDir: op.worldNormal,
+              baseNormal: op.worldNormal,
+              passable: false,
+              dynamicTwoWaySightBarrier: true,
+            });
+          }
         }
         continue;
       }
@@ -403,42 +534,33 @@ export class WallActor extends Actor {
         continue;
       }
 
-      const [rawA, rawB] = orientOneWayEndpoints(op.worldEndpoints, allowedDir);
       const seamPad = Math.max(12, op.wallStrokeWidth * 0.5 + 10);
-      const [ea, eb] = extendSegment(rawA, rawB, seamPad);
-      const localA = transformPoint(invDrawingTransform, ea);
-      const localB = transformPoint(invDrawingTransform, eb);
+      const extendedWorld = extendPolyline(op.worldPolyline, seamPad);
+      const orientedWorld = orientOneWayPolyline(extendedWorld, allowedDir);
+      const localPoints = transformPointArray(
+        invDrawingTransform,
+        orientedWorld
+      );
       const passable = isOpeningPassable(op.base);
       const isClosed = !op.base.open;
 
       if (isClosed) {
         // Keep the portal wall item mounted and flip doubleSided to true so closing never flashes open.
-        const closedSeg: Segment2D = {
-          a: ea,
-          b: eb,
-          bounds: segmentBounds(ea, eb),
-        };
-        visionSegments.push(closedSeg);
-        movementSegments.push(closedSeg);
+        pushPolylineSegments(visionSegments, orientedWorld);
+        pushPolylineSegments(movementSegments, orientedWorld);
       } else {
-        visionSegments.push({
-          a: ea,
-          b: eb,
-          bounds: segmentBounds(ea, eb),
-          allowedDir,
-        });
-        movementSegments.push({
-          a: ea,
-          b: eb,
-          bounds: segmentBounds(ea, eb),
-          allowedDir: passable ? allowedDir : undefined,
-        });
+        pushPolylineSegments(visionSegments, orientedWorld, allowedDir);
+        pushPolylineSegments(
+          movementSegments,
+          orientedWorld,
+          passable ? allowedDir : undefined
+        );
       }
 
       portalSpecs.push({
         openingId: op.base.id,
-        points: [localA, localB],
-        pointsKey: `${localA.x},${localA.y},${localB.x},${localB.y}`,
+        points: localPoints,
+        pointsKey: hashPointsKey(localPoints),
         doubleSided: isClosed,
         blocking:
           isClosed || !passable || this.reconciler.getRole() === "PLAYER",
@@ -455,6 +577,9 @@ export class WallActor extends Actor {
       movementSegments,
       solidWallSegments,
       solidWallPolylines: this.cachedSolidWallPolylines,
+      cornerWaypoints: this.cachedCornerWaypoints,
+      openLineEndpoints: this.cachedOpenLineEndpoints,
+      maxStrokeWidth: this.cachedMaxStrokeWidth,
       solidWallsDirty,
     };
   }
@@ -472,12 +597,18 @@ export class WallActor extends Actor {
       movementSegments,
       solidWallSegments,
       solidWallPolylines,
+      cornerWaypoints,
+      openLineEndpoints,
+      maxStrokeWidth,
     } = this.computeGeometry(drawing, baseSig);
 
     this.visionSegments = visionSegments;
     this.movementSegments = movementSegments;
     this.solidWallSegments = solidWallSegments;
     this.solidWallPolylines = solidWallPolylines;
+    this.cornerWaypoints = cornerWaypoints;
+    this.openLineEndpoints = openLineEndpoints;
+    this.maxStrokeWidth = maxStrokeWidth;
 
     const transformKey = getTransformKey(drawing);
     const portalItems: Wall[] = [];

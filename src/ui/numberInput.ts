@@ -1,4 +1,5 @@
 // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import { debounce } from "./dom";
 
 export interface NumberInputOptions {
@@ -12,6 +13,7 @@ export interface NumberInputOptions {
   shiftMultiplier?: number;
   unit?: string;
   debounceMs?: number;
+  inline?: boolean;
   numberToText?: (val: number) => string;
   textToNumber?: (text: string) => number;
   onChange: (value: number) => void;
@@ -23,8 +25,11 @@ export interface NumberInputControl {
   setValue: (value: number) => void;
   setUnit: (unit: string) => void;
   setLabel: (label: string) => void;
+  flush: () => void;
   destroy: () => void;
 }
+
+const VALID_NUMBER_RE = /^[+-]?(\d+([.,]\d*)?|[.,]\d+)$/;
 
 export function createNumberInput(
   options: NumberInputOptions
@@ -36,21 +41,27 @@ export function createNumberInput(
     options.textToNumber ?? ((text: string) => parseFloat(text.replace(",", ".")));
 
   let currentValid = options.value;
-  const debouncedOnChange = debounce(
-    (next: number) => options.onChange(next),
+  let dirty = false;
+  const debouncedArrowChange = debounce(
+    (next: number) => {
+      dirty = false;
+      options.onChange(next);
+    },
     options.debounceMs ?? 180
   );
 
   const wrapper = document.createElement("div");
-  wrapper.className = "ts-field";
+  wrapper.className = options.inline ? "ts-row" : "ts-field";
 
   const labelEl = document.createElement("label");
-  labelEl.className = "ts-field-label";
+  labelEl.className = options.inline ? "ts-label" : "ts-field-label";
   labelEl.htmlFor = options.id;
   labelEl.textContent = options.label;
 
   const box = document.createElement("div");
-  box.className = "ts-number-box";
+  box.className = options.inline
+    ? "ts-number-box ts-number-box--inline"
+    : "ts-number-box";
 
   const input = document.createElement("input");
   input.id = options.id;
@@ -84,33 +95,46 @@ export function createNumberInput(
     return clamped;
   }
 
-  function commitImmediate(): void {
-    const parsed = textToNumber(input.value.trim());
-    if (Number.isFinite(parsed)) {
+  function parseStrictNumber(raw: string): number | null {
+    const trimmed = raw.trim();
+    if (!VALID_NUMBER_RE.test(trimmed)) {
+      return null;
+    }
+    const parsed = textToNumber(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  function commitImmediate(revertInvalid = false): void {
+    debouncedArrowChange.cancel();
+    const parsed = parseStrictNumber(input.value);
+    if (parsed !== null) {
       const clamped = clamp(parsed);
       currentValid = clamped;
+      dirty = false;
       input.setAttribute("aria-invalid", "false");
       input.value = numberToText(clamped);
-      debouncedOnChange.cancel();
       options.onChange(clamped);
-    } else {
-      input.setAttribute("aria-invalid", "true");
+    } else if (revertInvalid) {
+      dirty = false;
       input.value = numberToText(currentValid);
       input.setAttribute("aria-invalid", "false");
+    } else {
+      input.setAttribute("aria-invalid", "true");
     }
   }
 
   input.addEventListener("input", () => {
-    const raw = input.value;
-    if (/^(-|\+)?([0-9])*([.,][0-9]*)?$/.test(raw)) {
+    dirty = true;
+    const raw = input.value.trim();
+    if (raw.length === 0 || VALID_NUMBER_RE.test(raw)) {
       input.setAttribute("aria-invalid", "false");
-      return;
+    } else {
+      input.setAttribute("aria-invalid", "true");
     }
-    input.value = raw.replace(/[^0-9.,+-]/g, "");
   });
 
   input.addEventListener("blur", () => {
-    commitImmediate();
+    commitImmediate(true);
   });
 
   input.addEventListener("keydown", (event) => {
@@ -120,12 +144,14 @@ export function createNumberInput(
         return;
       }
       event.preventDefault();
-      commitImmediate();
+      commitImmediate(false);
       return;
     }
 
     if (event.key === "Escape") {
-      debouncedOnChange.cancel();
+      debouncedArrowChange.cancel();
+      dirty = false;
+      input.setAttribute("aria-invalid", "false");
       input.value = numberToText(currentValid);
       input.blur();
       return;
@@ -141,12 +167,14 @@ export function createNumberInput(
 
     if (delta !== 0) {
       event.preventDefault();
-      const parsed = textToNumber(input.value.trim());
-      const base = Number.isFinite(parsed) ? parsed : currentValid;
+      const parsed = parseStrictNumber(input.value);
+      const base = parsed !== null ? parsed : currentValid;
       const clamped = clamp(base + delta);
       currentValid = clamped;
+      dirty = true;
+      input.setAttribute("aria-invalid", "false");
       input.value = numberToText(clamped);
-      debouncedOnChange(clamped);
+      debouncedArrowChange(clamped);
     }
   });
 
@@ -156,6 +184,8 @@ export function createNumberInput(
     setValue(next: number) {
       currentValid = next;
       if (document.activeElement !== input) {
+        dirty = false;
+        input.setAttribute("aria-invalid", "false");
         input.value = numberToText(next);
       }
     },
@@ -166,8 +196,15 @@ export function createNumberInput(
     setLabel(label: string) {
       labelEl.textContent = label;
     },
+    flush() {
+      if (dirty) {
+        commitImmediate(true);
+      } else {
+        debouncedArrowChange.flush();
+      }
+    },
     destroy() {
-      debouncedOnChange.cancel();
+      debouncedArrowChange.cancel();
     },
   };
 }

@@ -1,8 +1,14 @@
 // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+import "../ui/theme.css";
 import "./Settings.css";
 import OBR from "@owlbear-rodeo/sdk";
 import { t, TranslationDictionary } from "../i18n/translations";
-import { applyBulkOpeningState, BulkOpeningScope, readOpenings } from "../types/Opening";
+import {
+  applyBulkOpeningState,
+  BulkOpeningScope,
+  readOpenings,
+} from "../types/Opening";
 import {
   ClickModifierBinding,
   DEFAULT_GM_CONTROLS,
@@ -30,21 +36,20 @@ import {
   applyDocumentLanguage,
   applyObrTheme,
   createSvgIcon,
-  debounce,
   SvgIconSpec,
 } from "../ui/dom";
 import { createNumberInput, NumberInputControl } from "../ui/numberInput";
 import { getPluginId } from "../util/getPluginId";
 
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-12)
-const ICON_CHEVRON_UP: SvgIconSpec = {
+const ICON_CHEVRON_DOWN: SvgIconSpec = {
   viewBox: "0 0 16 16",
   fill: "none",
   stroke: "currentColor",
   strokeWidth: "1.75",
   strokeLinecap: "round",
   strokeLinejoin: "round",
-  children: [{ tag: "path", attrs: { d: "M4.5 9.5 8 6l3.5 3.5" } }],
+  children: [{ tag: "path", attrs: { d: "M4.5 6.5 8 10l3.5-3.5" } }],
 };
 
 const BINDING_OPTIONS: {
@@ -83,20 +88,11 @@ function initSettings(): void {
   let bulkBusy = false;
   let lastHeight = 0;
   let activeNumberControl: NumberInputControl | null = null;
-  let closeActiveDropdown: (() => void) | null = null;
-
-  const commitRoomMetadata = debounce((next: RoomSettings) => {
-    if (!OBR.isAvailable || role !== "GM") {
-      return;
-    }
-    void OBR.room.setMetadata({
-      [ROOM_SETTINGS_KEY]: next,
-    });
-  }, 180);
+  let conflictBannerEl: HTMLDivElement | null = null;
 
   function updateRoomSettings(
     patch: Partial<RoomSettings>,
-    immediate = true
+    rerender = true
   ): void {
     if (role !== "GM") {
       return;
@@ -109,29 +105,46 @@ function initSettings(): void {
       ),
     };
     roomSettings = next;
-    if (immediate) {
-      commitRoomMetadata.cancel();
-      if (OBR.isAvailable) {
-        void OBR.room.setMetadata({ [ROOM_SETTINGS_KEY]: next });
-      }
+    if (OBR.isAvailable) {
+      void OBR.room.setMetadata({ [ROOM_SETTINGS_KEY]: next });
+    }
+    if (rerender) {
       render();
-    } else {
-      commitRoomMetadata(next);
     }
   }
 
-  function updateGmControls(patch: Partial<GmControlsSettings>): void {
+  function syncConflictBanner(): void {
+    if (!conflictBannerEl) {
+      return;
+    }
+    const hasConflict = findGmControlConflicts(gmControls).length > 0;
+    conflictBannerEl.hidden = !hasConflict;
+  }
+
+  function updateGmControls(
+    patch: Partial<GmControlsSettings>,
+    rerender = true
+  ): void {
     gmControls = { ...gmControls, ...patch };
     saveGmControls(gmControls);
     notifySettingsChanged();
-    render();
+    if (rerender) {
+      render();
+    } else {
+      syncConflictBanner();
+    }
   }
 
-  function updatePlayerControls(patch: Partial<PlayerControlsSettings>): void {
+  function updatePlayerControls(
+    patch: Partial<PlayerControlsSettings>,
+    rerender = true
+  ): void {
     playerControls = { ...playerControls, ...patch };
     savePlayerControls(playerControls);
     notifySettingsChanged();
-    render();
+    if (rerender) {
+      render();
+    }
   }
 
   async function handleBulkSetOpen(open: boolean): Promise<void> {
@@ -185,7 +198,7 @@ function initSettings(): void {
     }
   }
 
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-12)
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   function createSelectRow(options: {
     id: string;
     name: string;
@@ -198,12 +211,9 @@ function initSettings(): void {
     const row = document.createElement("div");
     row.className = "ts-row";
 
-    const labelId = `${options.id}-label`;
-    const listId = `${options.id}-list`;
-
-    const label = document.createElement("span");
-    label.id = labelId;
+    const label = document.createElement("label");
     label.className = "ts-label";
+    label.htmlFor = options.id;
     label.textContent = options.label;
 
     const wrap = document.createElement("div");
@@ -211,215 +221,27 @@ function initSettings(): void {
       ? "ts-select-wrap ts-select-wrap--wide"
       : "ts-select-wrap";
 
-    const trigger = document.createElement("button");
-    trigger.type = "button";
-    trigger.id = options.id;
-    trigger.className = "ts-select-trigger";
-    trigger.setAttribute("role", "combobox");
-    trigger.setAttribute("aria-haspopup", "listbox");
-    trigger.setAttribute("aria-expanded", "false");
-    trigger.setAttribute("aria-controls", listId);
-    trigger.setAttribute("aria-labelledby", labelId);
-    trigger.dataset.name = options.name;
+    const select = document.createElement("select");
+    select.id = options.id;
+    select.name = options.name;
+    select.className = "ts-select";
 
-    const currentItem =
-      options.items.find((item) => item.value === options.value) ??
-      options.items[0];
-    const valueSpan = document.createElement("span");
-    valueSpan.className = "ts-select-value";
-    valueSpan.textContent = currentItem?.label ?? "";
-
-    const chevron = createSvgIcon(ICON_CHEVRON_UP, "ts-select-chevron");
-    trigger.append(valueSpan, chevron);
-
-    const menu = document.createElement("div");
-    menu.id = listId;
-    menu.className = "ts-select-menu";
-    menu.setAttribute("role", "listbox");
-    menu.setAttribute("aria-labelledby", labelId);
-    menu.hidden = true;
-
-    const optionButtons: HTMLButtonElement[] = [];
     for (const item of options.items) {
-      const optBtn = document.createElement("button");
-      optBtn.type = "button";
-      optBtn.className = "ts-select-option";
-      optBtn.setAttribute("role", "option");
-      optBtn.setAttribute(
-        "aria-selected",
-        item.value === options.value ? "true" : "false"
-      );
-      optBtn.dataset.value = item.value;
-      optBtn.textContent = item.label;
-      optBtn.addEventListener("click", () => {
-        const nextVal = item.value;
-        close();
-        trigger.focus();
-        if (nextVal !== options.value) {
-          options.onChange(nextVal);
-        }
-      });
-      optionButtons.push(optBtn);
-      menu.appendChild(optBtn);
+      const opt = document.createElement("option");
+      opt.value = item.value;
+      opt.textContent = item.label;
+      if (item.value === options.value) {
+        opt.selected = true;
+      }
+      select.appendChild(opt);
     }
 
-    let isOpen = false;
-
-    const onDocPointerDown = (event: PointerEvent) => {
-      const targetNode = event.target as Node | null;
-      if (targetNode && !wrap.contains(targetNode)) {
-        close();
-      }
-    };
-
-    const onDocKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close();
-        trigger.focus();
-      } else if (event.key === "Tab") {
-        close();
-      }
-    };
-
-    const onViewportChange = (event: Event) => {
-      const targetNode = event.target as Node | null;
-      if (targetNode && menu.contains(targetNode)) {
-        return;
-      }
-      close();
-    };
-
-    const close = () => {
-      if (!isOpen) {
-        return;
-      }
-      isOpen = false;
-      menu.classList.remove("is-open");
-      menu.hidden = true;
-      trigger.setAttribute("aria-expanded", "false");
-      document.removeEventListener("pointerdown", onDocPointerDown, true);
-      document.removeEventListener("keydown", onDocKeyDown, true);
-      window.removeEventListener("scroll", onViewportChange, true);
-      window.removeEventListener("resize", onViewportChange);
-      if (closeActiveDropdown === close) {
-        closeActiveDropdown = null;
-      }
-    };
-
-    const open = (focusLast = false) => {
-      if (isOpen) {
-        return;
-      }
-      closeActiveDropdown?.();
-      isOpen = true;
-      closeActiveDropdown = close;
-
-      const rect = trigger.getBoundingClientRect();
-      menu.style.minWidth = `${Math.max(Math.round(rect.width), 132)}px`;
-      menu.style.top = "0px";
-      menu.style.left = "0px";
-      menu.hidden = false;
-      menu.classList.remove("is-open");
-
-      const menuWidth = menu.offsetWidth;
-      const menuHeight = menu.offsetHeight;
-      const left = Math.max(
-        8,
-        Math.min(rect.left, window.innerWidth - menuWidth - 8)
-      );
-      const spaceBelow = window.innerHeight - rect.bottom - 8;
-      const spaceAbove = rect.top - 8;
-      const openUpward = spaceBelow < menuHeight && spaceAbove > spaceBelow;
-
-      menu.dataset.placement = openUpward ? "top" : "bottom";
-      const top = openUpward
-        ? Math.max(8, rect.top - menuHeight - 4)
-        : Math.min(window.innerHeight - menuHeight - 8, rect.bottom + 4);
-
-      menu.style.left = `${Math.round(left)}px`;
-      menu.style.top = `${Math.round(top)}px`;
-      trigger.setAttribute("aria-expanded", "true");
-
-      document.addEventListener("pointerdown", onDocPointerDown, true);
-      document.addEventListener("keydown", onDocKeyDown, true);
-      window.addEventListener("scroll", onViewportChange, true);
-      window.addEventListener("resize", onViewportChange);
-
-      requestAnimationFrame(() => {
-        if (isOpen) {
-          menu.classList.add("is-open");
-        }
-      });
-
-      const selectedBtn =
-        optionButtons.find((b) => b.getAttribute("aria-selected") === "true") ??
-        (focusLast
-          ? optionButtons[optionButtons.length - 1]
-          : optionButtons[0]);
-      selectedBtn?.focus();
-    };
-
-    label.addEventListener("click", () => {
-      trigger.focus();
-      if (isOpen) {
-        close();
-      } else {
-        open();
-      }
+    select.addEventListener("change", () => {
+      options.onChange(select.value);
     });
 
-    trigger.addEventListener("click", () => {
-      if (isOpen) {
-        close();
-      } else {
-        open();
-      }
-    });
-
-    trigger.addEventListener("keydown", (event) => {
-      if (
-        event.key === "ArrowDown" ||
-        event.key === "Enter" ||
-        event.key === " "
-      ) {
-        event.preventDefault();
-        open(false);
-      } else if (event.key === "ArrowUp") {
-        event.preventDefault();
-        open(true);
-      }
-    });
-
-    menu.addEventListener("keydown", (event) => {
-      const currentIdx = optionButtons.indexOf(
-        document.activeElement as HTMLButtonElement
-      );
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        const nextIdx =
-          currentIdx < 0 ? 0 : (currentIdx + 1) % optionButtons.length;
-        optionButtons[nextIdx]?.focus();
-      } else if (event.key === "ArrowUp") {
-        event.preventDefault();
-        const prevIdx =
-          currentIdx <= 0 ? optionButtons.length - 1 : currentIdx - 1;
-        optionButtons[prevIdx]?.focus();
-      } else if (event.key === "Home") {
-        event.preventDefault();
-        optionButtons[0]?.focus();
-      } else if (event.key === "End") {
-        event.preventDefault();
-        optionButtons[optionButtons.length - 1]?.focus();
-      } else if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        if (currentIdx >= 0) {
-          optionButtons[currentIdx].click();
-        }
-      }
-    });
-
-    wrap.append(trigger, menu);
+    const chevron = createSvgIcon(ICON_CHEVRON_DOWN, "ts-select-chevron");
+    wrap.append(select, chevron);
     row.append(label, wrap);
     return row;
   }
@@ -471,10 +293,9 @@ function initSettings(): void {
   }
 
   function render(): void {
-    closeActiveDropdown?.();
-    closeActiveDropdown = null;
     activeNumberControl?.destroy();
     activeNumberControl = null;
+    conflictBannerEl = null;
 
     const lang = resolveEffectiveLanguage(roomSettings, userLangPref);
     applyDocumentLanguage(lang);
@@ -584,6 +405,7 @@ function initSettings(): void {
           step: 5,
           unit: "ft",
           debounceMs: 180,
+          inline: true,
           numberToText: (v) => `${Math.round(v * 100) / 100}`,
           onChange: (val) =>
             updateRoomSettings({ interactionDistanceFt: val }, false),
@@ -602,6 +424,8 @@ function initSettings(): void {
       scopeGroup.setAttribute("role", "group");
       scopeGroup.setAttribute("aria-label", t(lang, "bulkActions"));
 
+      const scopeButtons: { val: BulkOpeningScope; btn: HTMLButtonElement }[] =
+        [];
       for (const scope of [
         { val: "all", key: "bulkScopeAll" },
         { val: "locked", key: "bulkScopeLocked" },
@@ -617,8 +441,14 @@ function initSettings(): void {
         );
         btn.addEventListener("click", () => {
           bulkScope = scope.val;
-          render();
+          for (const entry of scopeButtons) {
+            entry.btn.setAttribute(
+              "aria-pressed",
+              entry.val === bulkScope ? "true" : "false"
+            );
+          }
         });
+        scopeButtons.push({ val: scope.val, btn });
         scopeGroup.appendChild(btn);
       }
       bulkSection.appendChild(scopeGroup);
@@ -670,7 +500,7 @@ function initSettings(): void {
               label: t(lang, opt.labelKey),
             })),
             onChange: (val) =>
-              updateGmControls({ [field]: val as ClickModifierBinding }),
+              updateGmControls({ [field]: val as ClickModifierBinding }, true),
           })
         );
       }
@@ -682,7 +512,7 @@ function initSettings(): void {
           label: t(lang, "doubleClickToDelete"),
           checked: gmControls.doubleClickDelete,
           onChange: (checked) =>
-            updateGmControls({ doubleClickDelete: checked }),
+            updateGmControls({ doubleClickDelete: checked }, true),
         })
       );
 
@@ -692,7 +522,7 @@ function initSettings(): void {
       gmSection.appendChild(shortcutsSub);
 
       const shortcutsGrid = document.createElement("div");
-      shortcutsGrid.className = "ts-grid-3";
+      shortcutsGrid.className = "ts-shortcuts-grid";
 
       for (const [field, labelKey] of [
         ["doorShortcut", "door"],
@@ -700,9 +530,9 @@ function initSettings(): void {
         ["lineShortcut", "line"],
       ] as const) {
         const cell = document.createElement("div");
-        cell.className = "ts-field";
+        cell.className = "ts-shortcut-cell";
         const lbl = document.createElement("label");
-        lbl.className = "ts-field-label";
+        lbl.className = "ts-shortcut-label";
         lbl.htmlFor = `ts-shortcut-${field}`;
         lbl.textContent = t(lang, labelKey);
 
@@ -718,7 +548,7 @@ function initSettings(): void {
         inp.addEventListener("input", () => {
           const clean = sanitizeShortcut(inp.value, "");
           inp.value = clean;
-          updateGmControls({ [field]: clean });
+          updateGmControls({ [field]: clean }, false);
         });
 
         cell.append(lbl, inp);
@@ -726,13 +556,13 @@ function initSettings(): void {
       }
       gmSection.appendChild(shortcutsGrid);
 
-      if (findGmControlConflicts(gmControls).length > 0) {
-        const warn = document.createElement("div");
-        warn.className = "ts-warning-banner";
-        warn.setAttribute("role", "status");
-        warn.textContent = t(lang, "hotkeyConflictWarning");
-        gmSection.appendChild(warn);
-      }
+      const warn = document.createElement("div");
+      warn.className = "ts-warning-banner";
+      warn.setAttribute("role", "status");
+      warn.textContent = t(lang, "hotkeyConflictWarning");
+      warn.hidden = findGmControlConflicts(gmControls).length === 0;
+      conflictBannerEl = warn;
+      gmSection.appendChild(warn);
 
       form.appendChild(gmSection);
     }
@@ -766,7 +596,7 @@ function initSettings(): void {
         playerControls.clickMode === modeVal ? "true" : "false"
       );
       btn.addEventListener("click", () =>
-        updatePlayerControls({ clickMode: modeVal })
+        updatePlayerControls({ clickMode: modeVal }, true)
       );
       clickSeg.appendChild(btn);
     }
@@ -787,12 +617,12 @@ function initSettings(): void {
     quickInp.maxLength = 1;
     quickInp.autocomplete = "off";
     quickInp.spellcheck = false;
-    quickInp.className = "ts-input ts-input--key-sm";
+    quickInp.className = "ts-input ts-input--key";
     quickInp.value = playerControls.quickInteractShortcut;
     quickInp.addEventListener("input", () => {
       const clean = sanitizeShortcut(quickInp.value, "");
       quickInp.value = clean;
-      updatePlayerControls({ quickInteractShortcut: clean });
+      updatePlayerControls({ quickInteractShortcut: clean }, false);
     });
     quickRow.append(quickLbl, quickInp);
     playerSection.appendChild(quickRow);
@@ -819,6 +649,10 @@ function initSettings(): void {
 
   // Render synchronously on frame 1 from local cache before OBR ready completes.
   render();
+
+  window.addEventListener("pagehide", () => {
+    activeNumberControl?.flush();
+  });
 
   if (typeof ResizeObserver !== "undefined") {
     const observer = new ResizeObserver(() => {
@@ -854,7 +688,18 @@ function initSettings(): void {
     });
 
     OBR.room.onMetadataChange((meta) => {
+      const prev = roomSettings;
       roomSettings = readRoomSettings(meta);
+      if (
+        activeNumberControl &&
+        document.activeElement === activeNumberControl.input &&
+        prev.interactionDistanceEnabled ===
+          roomSettings.interactionDistanceEnabled &&
+        prev.defaultLanguage === roomSettings.defaultLanguage
+      ) {
+        activeNumberControl.setValue(roomSettings.interactionDistanceFt);
+        return;
+      }
       render();
     });
   });

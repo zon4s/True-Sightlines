@@ -41,7 +41,7 @@ export async function createLightMenu(lang: Language): Promise<void> {
     async onClick(context) {
       const dpi = await OBR.scene.grid.getDpi();
       const attenuationRadius = 6 * dpi;
-      const sourceRadius = 25;
+      const sourceRadius = 12;
       const falloff = 0.2;
 
       await OBR.scene.items.updateItems(context.items, (items) => {

@@ -1,6 +1,11 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, { Metadata } from "@owlbear-rodeo/sdk";
 import { getPluginId, LEGACY_DYNAMIC_FOG_DOORS_KEY } from "../util/getPluginId";
+
+export const MAX_OPENINGS_PER_WALL = 256;
+export const MAX_CONTOUR_INDEX = 64;
+export const MAX_CONTOUR_DISTANCE = 1e7;
 
 export interface ContourMarker {
   distance: number;
@@ -55,6 +60,15 @@ export function isOpeningPassable(opening: Opening): boolean {
   return opening.open;
 }
 
+export function sameContourMarkers(a: Opening, b: Opening): boolean {
+  return (
+    a.start.index === b.start.index &&
+    a.start.distance === b.start.distance &&
+    a.end.index === b.end.index &&
+    a.end.distance === b.end.distance
+  );
+}
+
 export function generateOpeningId(): string {
   if (
     typeof crypto !== "undefined" &&
@@ -75,7 +89,7 @@ export function generateOpeningId(): string {
     );
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   }
-  return `op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  throw new Error("Secure Web Crypto API is unavailable for generating opening ID");
 }
 
 export function createOpening(
@@ -106,9 +120,12 @@ function isValidContourMarker(value: unknown): value is ContourMarker {
   return (
     typeof v.distance === "number" &&
     Number.isFinite(v.distance) &&
+    v.distance >= 0 &&
+    v.distance <= MAX_CONTOUR_DISTANCE &&
     typeof v.index === "number" &&
     Number.isInteger(v.index) &&
-    v.index >= 0
+    v.index >= 0 &&
+    v.index <= MAX_CONTOUR_INDEX
   );
 }
 
@@ -145,6 +162,12 @@ function parseOpening(value: unknown): Opening | null {
   ) {
     return null;
   }
+  if (
+    raw.start.index === raw.end.index &&
+    Math.abs(raw.start.distance - raw.end.distance) < 1e-3
+  ) {
+    return null;
+  }
 
   const open = typeof raw.open === "boolean" ? raw.open : false;
   const passable = isWindowKind(kind)
@@ -172,6 +195,9 @@ export function readOpenings(metadata: Metadata): Opening[] {
   if (Array.isArray(rawOpenings)) {
     const parsed: Opening[] = [];
     for (const entry of rawOpenings) {
+      if (parsed.length >= MAX_OPENINGS_PER_WALL) {
+        break;
+      }
       const opening = parseOpening(entry);
       if (opening) {
         parsed.push(opening);
@@ -184,12 +210,21 @@ export function readOpenings(metadata: Metadata): Opening[] {
   if (Array.isArray(legacyDoors)) {
     const migrated: Opening[] = [];
     for (let i = 0; i < legacyDoors.length; i++) {
+      if (migrated.length >= MAX_OPENINGS_PER_WALL) {
+        break;
+      }
       const entry = legacyDoors[i];
       if (typeof entry !== "object" || entry === null) {
         continue;
       }
       const d = entry as Record<string, unknown>;
       if (!isValidContourMarker(d.start) || !isValidContourMarker(d.end)) {
+        continue;
+      }
+      if (
+        d.start.index === d.end.index &&
+        Math.abs(d.start.distance - d.end.distance) < 1e-3
+      ) {
         continue;
       }
       const open = typeof d.open === "boolean" ? d.open : false;
@@ -350,13 +385,36 @@ export function intervalsOverlap(
   return Math.max(minA, minB) < Math.min(maxA, maxB) - minGap;
 }
 
+function splitIntervalParts(
+  startDist: number,
+  endDist: number,
+  contour?: { closed: boolean; totalLength: number }
+): Array<[number, number]> {
+  const lo = Math.min(startDist, endDist);
+  const hi = Math.max(startDist, endDist);
+  if (!contour || !contour.closed || hi - lo <= contour.totalLength * 0.5) {
+    return [[lo, hi]];
+  }
+  const parts: Array<[number, number]> = [];
+  if (contour.totalLength - hi > 1e-6) {
+    parts.push([hi, contour.totalLength]);
+  }
+  if (lo > 1e-6) {
+    parts.push([0, lo]);
+  }
+  return parts;
+}
+
 // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export function hasOverlappingOpening(
   existing: Opening[],
   contourIndex: number,
   startDist: number,
-  endDist: number
+  endDist: number,
+  contour?: { closed: boolean; totalLength: number }
 ): boolean {
+  const nextParts = splitIntervalParts(startDist, endDist, contour);
   for (const opening of existing) {
     if (
       opening.start.index !== contourIndex ||
@@ -364,15 +422,17 @@ export function hasOverlappingOpening(
     ) {
       continue;
     }
-    if (
-      intervalsOverlap(
-        opening.start.distance,
-        opening.end.distance,
-        startDist,
-        endDist
-      )
-    ) {
-      return true;
+    const existingParts = splitIntervalParts(
+      opening.start.distance,
+      opening.end.distance,
+      contour
+    );
+    for (const [aStart, aEnd] of existingParts) {
+      for (const [bStart, bEnd] of nextParts) {
+        if (intervalsOverlap(aStart, aEnd, bStart, bEnd)) {
+          return true;
+        }
+      }
     }
   }
   return false;
@@ -408,4 +468,25 @@ export async function updateWallOpeningMetadata(
     }
   });
   return didChange;
+}
+
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+export async function deleteWallOpeningMetadata(
+  wallId: string,
+  openingId: string
+): Promise<boolean> {
+  let deleted = false;
+  await OBR.scene.items.updateItems([wallId], (drafts) => {
+    const target = drafts[0];
+    if (!target) {
+      return;
+    }
+    const openings = readOpenings(target.metadata);
+    const next = openings.filter((o) => o.id !== openingId);
+    if (next.length !== openings.length) {
+      target.metadata[getPluginId("openings")] = next;
+      deleted = true;
+    }
+  });
+  return deleted;
 }

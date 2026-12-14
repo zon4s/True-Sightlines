@@ -1,4 +1,5 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, { Player, Vector2 } from "@owlbear-rodeo/sdk";
 import { t } from "../../i18n/translations";
 import { OPENING_POPOVER_ID } from "../../types/Broadcast";
@@ -17,6 +18,7 @@ import { Reconciler } from "../reconcile/Reconciler";
 import { isWithinInteractionDistance } from "../util/Geometry";
 import {
   convertDistanceFtToPixels,
+  isTokenLayer,
   resolvePlayerTokens,
 } from "../util/playerTokens";
 import { sendOpeningAction } from "./BroadcastController";
@@ -91,7 +93,8 @@ export class PlayerInteractionController {
   private gridDpi = 150;
   private gridScaleMultiplier = 5;
   private gridUnit = "ft";
-  private lastValidTokenSelection: string[] = [];
+  private currentTokenSelection: string[] = [];
+  private lastKnownTokenIds: string[] = [];
   private inFlightActions: Map<string, number> = new Map();
   private lastClick: { key: string; timestamp: number } | null = null;
   private lastNotificationId: string | null = null;
@@ -118,7 +121,8 @@ export class PlayerInteractionController {
     });
     this.unsubscribeSceneReady = OBR.scene.onReadyChange((ready) => {
       if (ready) {
-        this.lastValidTokenSelection = [];
+        this.currentTokenSelection = [];
+        this.lastKnownTokenIds = [];
         void this.refreshGridMetrics();
       }
     });
@@ -133,7 +137,8 @@ export class PlayerInteractionController {
     }
     this.active = false;
     this.lastClick = null;
-    this.lastValidTokenSelection = [];
+    this.currentTokenSelection = [];
+    this.lastKnownTokenIds = [];
     this.inFlightActions.clear();
     this.lastNotificationId = null;
     this.lastNotificationAt = 0;
@@ -196,7 +201,9 @@ export class PlayerInteractionController {
     const ids =
       selectedIds && selectedIds.length > 0
         ? selectedIds
-        : this.lastValidTokenSelection;
+        : this.currentTokenSelection.length > 0
+          ? this.currentTokenSelection
+          : this.lastKnownTokenIds;
     return resolvePlayerTokens(
       this.reconciler.getItems(),
       OBR.player.id || null,
@@ -209,8 +216,11 @@ export class PlayerInteractionController {
     tokens: { position: Vector2 }[],
     handle: PlayerOpeningHandle
   ): boolean {
-    if (!handle.allowedDir || tokens.length === 0) {
+    if (!handle.allowedDir) {
       return true;
+    }
+    if (tokens.length === 0) {
+      return false;
     }
     const dir = handle.allowedDir;
     for (const tok of tokens) {
@@ -303,45 +313,41 @@ export class PlayerInteractionController {
   }
 
   // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   private async handlePlayerChange(player: Player): Promise<void> {
-    if (!this.active || !player.selection || player.selection.length === 0) {
+    if (!this.active) {
+      return;
+    }
+    if (!player.selection || player.selection.length === 0) {
+      this.currentTokenSelection = [];
       return;
     }
 
     const matched: PlayerOpeningHandle[] = [];
     const sceneTokenIds: string[] = [];
-    const itemsById = new Map(
-      this.reconciler.getItems().map((item) => [item.id, item])
-    );
 
     for (const id of player.selection) {
       const handle = this.overlay.getHandleByBillboardId(id);
       if (handle) {
         matched.push(handle);
       } else {
-        const item = itemsById.get(id);
-        if (item && (item.layer === "CHARACTER" || item.layer === "MOUNT")) {
+        const item = this.reconciler.getItem(id);
+        if (item && isTokenLayer(item.layer)) {
           sceneTokenIds.push(id);
         }
       }
     }
 
     if (matched.length === 0) {
+      this.currentTokenSelection = sceneTokenIds;
       if (sceneTokenIds.length > 0) {
-        this.lastValidTokenSelection = sceneTokenIds;
+        this.lastKnownTokenIds = sceneTokenIds;
       }
       return;
     }
 
-    // Restore the player's previous token selection while clearing billboard focus.
-    const validPrev = this.lastValidTokenSelection.filter((id) =>
-      itemsById.has(id)
-    );
-    if (validPrev.length > 0) {
-      await OBR.player.select(validPrev, true);
-    } else {
-      await OBR.player.deselect(matched.map((m) => m.billboardId));
-    }
+    // Never call OBR.player.select on a token when clicking an opening billboard; only deselect the billboard.
+    await OBR.player.deselect(matched.map((m) => m.billboardId));
 
     const target = matched[0];
     const controls = this.getPlayerControls();
@@ -363,6 +369,7 @@ export class PlayerInteractionController {
   }
 
   // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   private async interactWithHandle(
     target: PlayerOpeningHandle,
     mode: "click" | "quick"
@@ -389,13 +396,7 @@ export class PlayerInteractionController {
           target.worldEndpoints
         )
       ) {
-        await this.showFeedbackNotification(
-          t(lang, "tooFarWithLimit", {
-            distance: room.interactionDistanceFt,
-            unit: "ft",
-          }),
-          "INFO"
-        );
+        await this.showFeedbackNotification(t(lang, "tooFar"), "INFO");
         return;
       }
     }

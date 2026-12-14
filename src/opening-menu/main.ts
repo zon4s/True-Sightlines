@@ -1,5 +1,7 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+import "../ui/theme.css";
 import "./OpeningMenu.css";
 import OBR from "@owlbear-rodeo/sdk";
 import { t } from "../i18n/translations";
@@ -10,6 +12,7 @@ import {
 } from "../types/Broadcast";
 import {
   applyOpeningAction,
+  deleteWallOpeningMetadata,
   isWindowKind,
   Opening,
   OpeningAction,
@@ -25,7 +28,6 @@ import {
   createSvgIcon,
   SvgIconSpec,
 } from "../ui/dom";
-import { getPluginId } from "../util/getPluginId";
 
 const STROKE_BASE = {
   viewBox: "0 0 24 24",
@@ -274,9 +276,38 @@ function initOpeningMenu(): void {
   let lastReportedHeight = 0;
   let pendingOptimisticUntil = 0;
   let expectedStateSignature = "";
+  let optimisticRollbackTimer: number | null = null;
 
   function stateSignature(op: Opening): string {
     return `${op.open ? 1 : 0}:${op.passable ? 1 : 0}:${op.locked ? 1 : 0}:${op.secret ? 1 : 0}:${op.direction}`;
+  }
+
+  function clearOptimisticRollback(): void {
+    if (optimisticRollbackTimer !== null) {
+      window.clearTimeout(optimisticRollbackTimer);
+      optimisticRollbackTimer = null;
+    }
+  }
+
+  function scheduleOptimisticRollback(): void {
+    clearOptimisticRollback();
+    optimisticRollbackTimer = window.setTimeout(() => {
+      optimisticRollbackTimer = null;
+      if (!OBR.isAvailable || Date.now() < pendingOptimisticUntil) {
+        return;
+      }
+      pendingOptimisticUntil = 0;
+      void OBR.scene.items.getItems([wallId]).then((items) => {
+        const wall = items[0];
+        const match = wall
+          ? readOpenings(wall.metadata).find((o) => o.id === openingId) ?? null
+          : null;
+        if (match && (!currentOpening || stateSignature(match) !== stateSignature(currentOpening))) {
+          currentOpening = match;
+          render();
+        }
+      });
+    }, OPTIMISTIC_LOCK_MS + 50);
   }
 
   function syncPopoverHeight(): void {
@@ -310,6 +341,7 @@ function initOpeningMenu(): void {
         currentOpening = optimistic.opening;
         expectedStateSignature = stateSignature(currentOpening);
         pendingOptimisticUntil = Date.now() + OPTIMISTIC_LOCK_MS;
+        scheduleOptimisticRollback();
         render();
         const msgAction: PlayerOpeningAction = action;
         await OBR.broadcast.sendMessage(
@@ -326,6 +358,7 @@ function initOpeningMenu(): void {
       currentOpening = optimistic.opening;
       expectedStateSignature = stateSignature(currentOpening);
       pendingOptimisticUntil = Date.now() + OPTIMISTIC_LOCK_MS;
+      scheduleOptimisticRollback();
       render();
     }
 
@@ -336,17 +369,7 @@ function initOpeningMenu(): void {
     if (role !== "GM") {
       return;
     }
-    await OBR.scene.items.updateItems([wallId], (drafts) => {
-      const wall = drafts[0];
-      if (!wall) {
-        return;
-      }
-      const openings = readOpenings(wall.metadata);
-      const next = openings.filter((o) => o.id !== openingId);
-      if (next.length !== openings.length) {
-        wall.metadata[getPluginId("openings")] = next;
-      }
-    });
+    await deleteWallOpeningMetadata(wallId, openingId);
     await OBR.popover.close(OPENING_POPOVER_ID);
   }
 
@@ -539,6 +562,9 @@ function initOpeningMenu(): void {
           return;
         }
         pendingOptimisticUntil = 0;
+        clearOptimisticRollback();
+      } else {
+        clearOptimisticRollback();
       }
       currentOpening = found;
       render();

@@ -1,16 +1,16 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import { Reactor } from "../Reactor";
 import { Reconciler } from "../Reconciler";
-import { Item } from "@owlbear-rodeo/sdk";
+import { Item, Vector2 } from "@owlbear-rodeo/sdk";
 import { isDrawing } from "../../../types/Drawing";
 import {
   boundsOverlap,
-  extractWallCornerWaypoints,
+  deduplicateWaypoints,
   Segment2D,
   SpatialSegmentIndex,
 } from "../../util/Geometry";
-import { Vector2 } from "@owlbear-rodeo/sdk";
 import { OpeningReactor } from "./OpeningReactor";
 import { OneWayWallHandle, WallActor } from "../actors/WallActor";
 
@@ -40,6 +40,7 @@ export class WallReactor extends Reactor {
   }
 
   // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   process(added: Item[], deleted: Item[], updated: Item[]): void {
     super.process(added, deleted, updated);
     this.visionSegments = [];
@@ -47,8 +48,11 @@ export class WallReactor extends Reactor {
     this.solidWallSegments = [];
     this.solidWallPolylines = [];
     this.oneWayHandles = [];
+
+    const wallActors: WallActor[] = [];
     for (const actor of this.actors.values()) {
       if (actor instanceof WallActor) {
+        wallActors.push(actor);
         this.visionSegments.push(...actor.visionSegments);
         this.movementSegments.push(...actor.movementSegments);
         this.solidWallSegments.push(...actor.solidWallSegments);
@@ -62,7 +66,52 @@ export class WallReactor extends Reactor {
     ];
     this.visionIndex = new SpatialSegmentIndex(this.visionSegments);
     this.fullBarrierIndex = new SpatialSegmentIndex(this.fullBarrierSegments);
-    this.cornerWaypoints = extractWallCornerWaypoints(this.solidWallPolylines);
+
+    // Filter out corner waypoints at unconnected free endpoints of open lines so tokens cannot wrap around them.
+    const rawWaypoints: Vector2[] = [];
+    for (const actor of wallActors) {
+      if (actor.openLineEndpoints.length === 0) {
+        rawWaypoints.push(...actor.cornerWaypoints);
+        continue;
+      }
+      const openEndRadiusSq = (actor.maxStrokeWidth + 24) ** 2;
+      const unconnectedEnds = actor.openLineEndpoints.filter((endPt) => {
+        for (const other of wallActors) {
+          if (other === actor) {
+            continue;
+          }
+          if (
+            other.worldBounds &&
+            endPt.x >= other.worldBounds.minX - 24 &&
+            endPt.x <= other.worldBounds.maxX + 24 &&
+            endPt.y >= other.worldBounds.minY - 24 &&
+            endPt.y <= other.worldBounds.maxY + 24
+          ) {
+            return false;
+          }
+        }
+        return true;
+      });
+      if (unconnectedEnds.length === 0) {
+        rawWaypoints.push(...actor.cornerWaypoints);
+        continue;
+      }
+      for (const wp of actor.cornerWaypoints) {
+        let nearFreeEnd = false;
+        for (const endPt of unconnectedEnds) {
+          const dx = wp.x - endPt.x;
+          const dy = wp.y - endPt.y;
+          if (dx * dx + dy * dy <= openEndRadiusSq) {
+            nearFreeEnd = true;
+            break;
+          }
+        }
+        if (!nearFreeEnd) {
+          rawWaypoints.push(wp);
+        }
+      }
+    }
+    this.cornerWaypoints = deduplicateWaypoints(rawWaypoints, 8);
   }
 
   diff(a: Item, b: Item): boolean {

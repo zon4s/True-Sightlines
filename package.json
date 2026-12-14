@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@owlbear-rodeo/sdk": "^3.1.0",
-    "canvaskit-wasm": "^0.39.1",
     "simplify-js": "^1.2.4"
   },
   "devDependencies": {

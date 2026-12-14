@@ -1,5 +1,6 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, { Item } from "@owlbear-rodeo/sdk";
 
 export class Patcher {
@@ -18,7 +19,9 @@ export class Patcher {
       this.updates.clear();
       return;
     }
-    void this.submitChanges();
+    void this.submitChanges().catch((err) => {
+      console.error("[True Sightlines] Patcher flush on ready failed:", err);
+    });
   }
 
   whenSubmitted(): Promise<void> {
@@ -45,6 +48,7 @@ export class Patcher {
   }
 
   // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   submitChanges(): Promise<void> {
     // Buffer staged mutations until the scene is ready instead of draining and dropping them.
     if (!this.ready) {
@@ -71,7 +75,7 @@ export class Patcher {
       updates.delete(id);
     }
 
-    this.pending = this.pending.then(async () => {
+    const run = this.pending.then(async () => {
       // Execute barrier-first: add new items, update existing items, then delete obsolete items.
       if (additions.length > 0 && this.ready) {
         await OBR.scene.local.addItems(additions);
@@ -93,6 +97,11 @@ export class Patcher {
       }
     });
 
-    return this.pending;
+    // Isolate failures so one transient SDK timeout never deadlocks subsequent scene patches.
+    this.pending = run.catch((err) => {
+      console.error("[True Sightlines] Patcher submitChanges failed:", err);
+    });
+
+    return run;
   }
 }

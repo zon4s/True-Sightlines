@@ -1,8 +1,10 @@
 // Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-import { buildLight, Item } from "@owlbear-rodeo/sdk";
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+import { buildLight, isLight, Item } from "@owlbear-rodeo/sdk";
 import { Actor } from "../Actor";
 import { Reconciler } from "../Reconciler";
+import { computeTokenVisualCenter } from "../../util/playerTokens";
 
 export class SelfLightActor extends Actor {
   private light: string;
@@ -18,12 +20,32 @@ export class SelfLightActor extends Actor {
     this.reconciler.patcher.deleteItems(this.light);
   }
 
-  update(): void {}
+  update(parent: Item): void {
+    const center = computeTokenVisualCenter(
+      parent,
+      this.reconciler.getGridDpi()
+    );
+    this.reconciler.patcher.updateItems([
+      this.light,
+      (item) => {
+        if (
+          isLight(item) &&
+          (item.position.x !== center.x || item.position.y !== center.y)
+        ) {
+          item.position = center;
+        }
+      },
+    ]);
+  }
 
   private buildSelfLight(parent: Item) {
+    const center = computeTokenVisualCenter(
+      parent,
+      this.reconciler.getGridDpi()
+    );
     return buildLight()
       .attachedTo(parent.id)
-      .position(parent.position)
+      .position(center)
       .rotation(parent.rotation)
       .visible(parent.visible)
       .disableAttachmentBehavior(["SCALE", "COPY"])

@@ -1,4 +1,5 @@
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, {
   Billboard,
   buildBillboard,
@@ -52,6 +53,7 @@ export class PlayerOpeningOverlay {
   private handlesByOpeningKey: Map<string, PlayerOpeningHandle> = new Map();
   private handlesByBillboardId: Map<string, PlayerOpeningHandle> = new Map();
   private optimisticOverrides: Map<string, OptimisticOverride> = new Map();
+  private optimisticTimers: Map<string, number> = new Map();
   private unsubscribeReconcile: (() => void) | null = null;
   private syncChain: Promise<void> = Promise.resolve();
   private pendingSyncItems: Item[] | null = null;
@@ -70,6 +72,22 @@ export class PlayerOpeningOverlay {
     }
     this.openingReactor = openingReactor;
     this.wallReactor = wallReactor;
+  }
+
+  private enqueueSyncStep(label: string, task: () => Promise<void>): void {
+    const run = this.syncChain.then(task);
+    this.syncChain = run.catch((err) => {
+      console.error(`[True Sightlines] PlayerOpeningOverlay ${label} failed:`, err);
+    });
+  }
+
+  private clearOptimisticOverride(key: string): void {
+    this.optimisticOverrides.delete(key);
+    const timer = this.optimisticTimers.get(key);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      this.optimisticTimers.delete(key);
+    }
   }
 
   // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
@@ -101,9 +119,13 @@ export class PlayerOpeningOverlay {
     this.syncScheduled = false;
     this.unsubscribeReconcile?.();
     this.unsubscribeReconcile = null;
+    for (const timer of this.optimisticTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    this.optimisticTimers.clear();
     this.optimisticOverrides.clear();
 
-    this.syncChain = this.syncChain.then(async () => {
+    this.enqueueSyncStep("stop", async () => {
       if (this.active) {
         return;
       }
@@ -132,6 +154,7 @@ export class PlayerOpeningOverlay {
   }
 
   // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   applyOptimisticOpening(
     wallId: string,
     openingId: string,
@@ -145,19 +168,32 @@ export class PlayerOpeningOverlay {
     if (!handle) {
       return;
     }
+    this.clearOptimisticOverride(key);
     this.optimisticOverrides.set(key, {
       opening: nextOpening,
       expiresAt: Date.now() + OPTIMISTIC_TTL_MS,
     });
+    const gen = this.generation;
+    const rollbackTimer = window.setTimeout(() => {
+      this.optimisticTimers.delete(key);
+      if (
+        this.optimisticOverrides.delete(key) &&
+        this.active &&
+        gen === this.generation
+      ) {
+        this.scheduleSync(this.reconciler.getItems(), gen);
+      }
+    }, OPTIMISTIC_TTL_MS);
+    this.optimisticTimers.set(key, rollbackTimer);
+
     const nextUrl = getOpeningBillboardImage(nextOpening, "PLAYER").url;
     handle.opening = nextOpening;
     if (handle.imageUrl === nextUrl) {
       return;
     }
     handle.imageUrl = nextUrl;
-    const gen = this.generation;
     const billboardId = handle.billboardId;
-    this.syncChain = this.syncChain.then(async () => {
+    this.enqueueSyncStep("optimistic", async () => {
       if (!this.active || gen !== this.generation || !this.reconciler.isReady()) {
         return;
       }
@@ -185,7 +221,7 @@ export class PlayerOpeningOverlay {
       return;
     }
     this.syncScheduled = true;
-    this.syncChain = this.syncChain.then(async () => {
+    this.enqueueSyncStep("sync", async () => {
       this.syncScheduled = false;
       const latest = this.pendingSyncItems;
       this.pendingSyncItems = null;
@@ -204,7 +240,7 @@ export class PlayerOpeningOverlay {
     const opaqueSegments = this.wallReactor.getVisionSegments();
     const visionIndex = this.wallReactor.getVisionIndex();
     const activeLights = getVisibleLights(
-      extractSceneLights(items),
+      extractSceneLights(items, this.reconciler.getGridDpi()),
       opaqueSegments,
       visionIndex
     );
@@ -230,7 +266,7 @@ export class PlayerOpeningOverlay {
           (override.opening.open === opening.open &&
             override.opening.passable === opening.passable)
         ) {
-          this.optimisticOverrides.delete(key);
+          this.clearOptimisticOverride(key);
         } else {
           opening = override.opening;
         }
@@ -319,7 +355,7 @@ export class PlayerOpeningOverlay {
         toDelete.push(handle.billboardId);
         this.handlesByOpeningKey.delete(key);
         this.handlesByBillboardId.delete(handle.billboardId);
-        this.optimisticOverrides.delete(key);
+        this.clearOptimisticOverride(key);
       }
     }
 

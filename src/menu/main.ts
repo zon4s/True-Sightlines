@@ -1,4 +1,6 @@
 // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
+// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+import "../ui/theme.css";
 import "./Menu.css";
 import OBR, { GridScale, Item } from "@owlbear-rodeo/sdk";
 import { t } from "../i18n/translations";
@@ -21,7 +23,6 @@ import {
   applyDocumentLanguage,
   applyObrTheme,
   createSvgIcon,
-  debounce,
   SvgIconSpec,
 } from "../ui/dom";
 import { createNumberInput, NumberInputControl } from "../ui/numberInput";
@@ -41,6 +42,30 @@ import {
 const MIN_RANGE_UNITS = 0;
 const MAX_RANGE_UNITS = 5000;
 
+function computeLightStateSignature(
+  items: readonly Item[],
+  role: "GM" | "PLAYER",
+  lang: Language,
+  gridDpi: number | null,
+  gridScale: GridScale | null
+): string {
+  const parts = [
+    role,
+    lang,
+    String(gridDpi ?? ""),
+    gridScale?.raw ?? "",
+    String(items.length),
+  ];
+  for (const item of items) {
+    const cfg = parseLightConfig(item.metadata);
+    parts.push(
+      item.id,
+      cfg ? JSON.stringify(cfg) : "null"
+    );
+  }
+  return parts.join("|");
+}
+
 function initLightMenu(): void {
   const rootEl = document.getElementById("root");
   if (!rootEl) {
@@ -57,12 +82,7 @@ function initLightMenu(): void {
   let selection: string[] = [];
   let items: Item[] = [];
   let rangeControl: NumberInputControl | null = null;
-
-  const commitAttenuationDebounced = debounce((valuePx: number) => {
-    void updateSelectedLights((cfg) => {
-      cfg.attenuationRadius = valuePx;
-    });
-  }, 180);
+  let lastRenderSig = "";
 
   async function updateSelectedLights(
     mutator: (cfg: Record<string, unknown>) => void
@@ -109,9 +129,21 @@ function initLightMenu(): void {
     rangeControl?.destroy();
     rangeControl = null;
     applyDocumentLanguage(lang);
+    lastRenderSig = computeLightStateSignature(
+      items,
+      role,
+      lang,
+      gridDpi,
+      gridScale
+    );
 
     const container = document.createElement("main");
     container.className = "ts-light-menu";
+
+    const heading = document.createElement("h1");
+    heading.className = "ts-sr-only";
+    heading.textContent = t(lang, "lightSettings");
+    container.appendChild(heading);
 
     if (role !== "GM") {
       const msg = document.createElement("p");
@@ -163,7 +195,11 @@ function initLightMenu(): void {
       numberToText: (px) => `${((px / dpi) * mult).toFixed(digits)}`,
       textToNumber: (text) =>
         (parseFloat(text.replace(",", ".")) / mult) * dpi,
-      onChange: (px) => commitAttenuationDebounced(px),
+      onChange: (px) => {
+        void updateSelectedLights((cfg) => {
+          cfg.attenuationRadius = px;
+        });
+      },
     });
     row1.appendChild(rangeControl.element);
 
@@ -178,7 +214,7 @@ function initLightMenu(): void {
     angleSeg.append(
       createIconToggle({
         iconSpec: ICON_LIGHT_FULL,
-        ariaLabel: "360",
+        ariaLabel: t(lang, "lightAngleFull"),
         pressed: angleValue === "FULL",
         onClick: () =>
           void updateSelectedLights((cfg) => {
@@ -188,7 +224,7 @@ function initLightMenu(): void {
       }),
       createIconToggle({
         iconSpec: ICON_LIGHT_HALF,
-        ariaLabel: "60",
+        ariaLabel: t(lang, "lightAngleCone"),
         pressed: angleValue === "HALF",
         onClick: () =>
           void updateSelectedLights((cfg) => {
@@ -215,7 +251,7 @@ function initLightMenu(): void {
     edgeSeg.append(
       createIconToggle({
         iconSpec: ICON_LIGHT_HARD,
-        ariaLabel: `${t(lang, "edge")} hard`,
+        ariaLabel: t(lang, "lightEdgeHard"),
         pressed: edgeValue === "HARD",
         onClick: () =>
           void updateSelectedLights((cfg) => {
@@ -224,7 +260,7 @@ function initLightMenu(): void {
       }),
       createIconToggle({
         iconSpec: ICON_LIGHT_SOFT,
-        ariaLabel: `${t(lang, "edge")} soft`,
+        ariaLabel: t(lang, "lightEdgeSoft"),
         pressed: edgeValue === "SOFT",
         onClick: () =>
           void updateSelectedLights((cfg) => {
@@ -255,7 +291,7 @@ function initLightMenu(): void {
     typeSeg.append(
       createIconToggle({
         iconSpec: ICON_LIGHT_PRIMARY,
-        ariaLabel: "Primary",
+        ariaLabel: t(lang, "lightTypePrimary"),
         pressed: values.lightType === "PRIMARY",
         describedBy: "ts-light-type-desc",
         onHoverOrFocus: () => {
@@ -268,7 +304,7 @@ function initLightMenu(): void {
       }),
       createIconToggle({
         iconSpec: ICON_LIGHT_SECONDARY,
-        ariaLabel: "Secondary",
+        ariaLabel: t(lang, "lightTypeSecondary"),
         pressed: values.lightType === "SECONDARY",
         describedBy: "ts-light-type-desc",
         onHoverOrFocus: () => {
@@ -294,13 +330,15 @@ function initLightMenu(): void {
       const rotSpan = document.createElement("span");
       rotSpan.textContent = t(lang, "rotate");
       rotBtn.append(createSvgIcon(ICON_ROTATE), rotSpan);
-      rotBtn.addEventListener(
-        "click",
-        () =>
-          void updateSelectedLights((cfg) => {
-            cfg.rotation = (values.rotation + 90) % 360;
-          })
-      );
+      rotBtn.addEventListener("click", () => {
+        void updateSelectedLights((cfg) => {
+          const cur =
+            typeof cfg.rotation === "number" && Number.isFinite(cfg.rotation)
+              ? cfg.rotation
+              : 0;
+          cfg.rotation = (((cur + 90) % 360) + 360) % 360;
+        });
+      });
       actions.appendChild(rotBtn);
     }
 
@@ -332,6 +370,10 @@ function initLightMenu(): void {
   }
 
   render();
+
+  window.addEventListener("pagehide", () => {
+    rangeControl?.flush();
+  });
 
   if (!OBR.isAvailable) {
     return;
@@ -386,6 +428,24 @@ function initLightMenu(): void {
       }
       const selSet = new Set(selection);
       items = sceneItems.filter((item) => selSet.has(item.id));
+      const nextSig = computeLightStateSignature(
+        items,
+        role,
+        lang,
+        gridDpi,
+        gridScale
+      );
+      if (nextSig === lastRenderSig) {
+        return;
+      }
+      if (rangeControl && document.activeElement === rangeControl.input) {
+        const cfg = items[0] ? parseLightConfig(items[0].metadata) : null;
+        if (cfg?.attenuationRadius !== undefined) {
+          rangeControl.setValue(cfg.attenuationRadius);
+        }
+        lastRenderSig = nextSig;
+        return;
+      }
       render();
     });
 
