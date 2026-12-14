@@ -362,4 +362,62 @@ describe("Pure-TS Contour Geometry, WallActor, OpeningActor, and OpeningOverlayA
 
     reconciler.delete();
   });
+
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+  it("omits dynamicTwoWaySightBarrier on GM role so GM vision stays bidirectional and syncs on role toggle", async () => {
+    const sightOnlyWindow = {
+      ...createOpening("window", { distance: 60, index: 0 }, { distance: 140, index: 0 }, "win-gm"),
+      open: true,
+      passable: false,
+    };
+    const wall = buildLine()
+      .id("wall-win-gm")
+      .layer("FOG")
+      .startPosition({ x: 0, y: 0 })
+      .endPosition({ x: 200, y: 0 })
+      .strokeWidth(10)
+      .metadata({ [getPluginId("openings")]: [sightOnlyWindow] })
+      .build();
+
+    localMocks.getItems.mockResolvedValue([wall] as never);
+
+    const reconciler = new Reconciler();
+    reconciler.setRole("GM");
+    reconciler.register(new OpeningReactor(reconciler));
+    const wallReactor = new WallReactor(reconciler);
+    reconciler.register(wallReactor);
+
+    localMocks.readyCallbacks[0](true);
+    await new Promise((r) => setTimeout(r, 0));
+    await reconciler.patcher.whenSubmitted();
+
+    const gmAdded = localMocks.addItems.mock.calls.flatMap(
+      (c) => (c as unknown as [Item[]])[0]
+    ) as Wall[];
+    expect(gmAdded.some((w) => w.doubleSided === false)).toBe(false);
+    expect(wallReactor.getOneWayWallHandles()).toHaveLength(0);
+
+    // Switching role to PLAYER dynamically creates the one-way transparent barrier
+    localMocks.addItems.mockClear();
+    localMocks.deleteItems.mockClear();
+    reconciler.setRole("PLAYER");
+    await reconciler.patcher.whenSubmitted();
+
+    const playerAdded = localMocks.addItems.mock.calls.flatMap(
+      (c) => (c as unknown as [Item[]])[0]
+    ) as Wall[];
+    const barrierWall = playerAdded.find(
+      (w) => w.doubleSided === false && w.blocking === true
+    );
+    expect(barrierWall).toBeDefined();
+    expect(wallReactor.getOneWayWallHandles()).toHaveLength(1);
+
+    // Switching back to GM removes the barrier so GM vision stays bidirectional
+    reconciler.setRole("GM");
+    await reconciler.patcher.whenSubmitted();
+    expect(localMocks.deleteItems).toHaveBeenCalledWith([barrierWall!.id]);
+    expect(wallReactor.getOneWayWallHandles()).toHaveLength(0);
+
+    reconciler.delete();
+  });
 });

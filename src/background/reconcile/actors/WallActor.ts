@@ -497,7 +497,13 @@ export class WallActor extends Actor {
           const extendedWorld = extendPolyline(op.worldPolyline, seamPad);
           pushPolylineSegments(movementSegments, extendedWorld);
 
-          if (op.worldNormal && op.worldCenter) {
+          // Generate dynamic one-way physical wall only on PLAYER clients; GM has no MovementController
+          // to re-orient it dynamically and must retain unobstructed bidirectional light/vision.
+          if (
+            this.reconciler.getRole() === "PLAYER" &&
+            op.worldNormal &&
+            op.worldCenter
+          ) {
             const orientedWorld = orientOneWayPolyline(
               extendedWorld,
               op.worldNormal
@@ -511,7 +517,7 @@ export class WallActor extends Actor {
               points: localPoints,
               pointsKey: hashPointsKey(localPoints),
               doubleSided: false,
-              blocking: this.reconciler.getRole() === "PLAYER",
+              blocking: true,
               center: op.worldCenter,
               allowedDir: op.worldNormal,
               baseNormal: op.worldNormal,

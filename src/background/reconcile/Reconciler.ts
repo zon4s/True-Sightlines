@@ -99,8 +99,33 @@ export class Reconciler {
     return this.ready;
   }
 
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   setRole(role: "GM" | "PLAYER"): void {
+    if (this.role === role) {
+      return;
+    }
     this.role = role;
+    if (!this.ready) {
+      return;
+    }
+    const wallReactor = this.find(WallReactor);
+    if (wallReactor) {
+      wallReactor.refreshForRoleChange(this.prevItems);
+      void this.patcher.submitChanges().catch((err) => {
+        console.error("[True Sightlines] Role-change submit failed:", err);
+      });
+      const summary: ReconcileSummary = {
+        lightsChanged: false,
+        openingsChanged: false,
+        wallsChanged: true,
+        tokensChanged: false,
+        sceneReset: false,
+      };
+      const items = this.getItems();
+      for (const listener of this.afterReconcileListeners) {
+        listener(items, summary);
+      }
+    }
   }
 
   getRole(): "GM" | "PLAYER" {

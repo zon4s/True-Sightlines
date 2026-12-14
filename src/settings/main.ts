@@ -42,6 +42,11 @@ import { createNumberInput, NumberInputControl } from "../ui/numberInput";
 import { getPluginId } from "../util/getPluginId";
 
 // Assisted-by: Antigravity:gemini-4-neon (2026-12-12)
+const SUPPORTS_BASE_SELECT =
+  typeof CSS !== "undefined" &&
+  typeof CSS.supports === "function" &&
+  CSS.supports("appearance", "base-select");
+
 const ICON_CHEVRON_DOWN: SvgIconSpec = {
   viewBox: "0 0 16 16",
   fill: "none",
@@ -89,6 +94,7 @@ function initSettings(): void {
   let lastHeight = 0;
   let activeNumberControl: NumberInputControl | null = null;
   let conflictBannerEl: HTMLDivElement | null = null;
+  let closeActiveDropdown: (() => void) | null = null;
 
   function updateRoomSettings(
     patch: Partial<RoomSettings>,
@@ -213,6 +219,7 @@ function initSettings(): void {
 
     const label = document.createElement("label");
     label.className = "ts-label";
+    label.id = `${options.id}-label`;
     label.htmlFor = options.id;
     label.textContent = options.label;
 
@@ -221,29 +228,290 @@ function initSettings(): void {
       ? "ts-select-wrap ts-select-wrap--wide"
       : "ts-select-wrap";
 
-    const select = document.createElement("select");
-    select.id = options.id;
-    select.name = options.name;
-    select.className = "ts-select";
+    if (SUPPORTS_BASE_SELECT) {
+      const select = document.createElement("select");
+      select.id = options.id;
+      select.name = options.name;
+      select.className = "ts-select";
 
-    for (const item of options.items) {
-      const opt = document.createElement("option");
-      opt.value = item.value;
-      opt.textContent = item.label;
-      if (item.value === options.value) {
-        opt.selected = true;
+      for (const item of options.items) {
+        const opt = document.createElement("option");
+        opt.value = item.value;
+        opt.textContent = item.label;
+        if (item.value === options.value) {
+          opt.selected = true;
+        }
+        select.appendChild(opt);
       }
-      select.appendChild(opt);
+
+      select.addEventListener("change", () => {
+        options.onChange(select.value);
+      });
+
+      const chevron = createSvgIcon(ICON_CHEVRON_DOWN, "ts-select-chevron");
+      wrap.append(select, chevron);
+      row.append(label, wrap);
+      return row;
     }
 
-    select.addEventListener("change", () => {
-      options.onChange(select.value);
-    });
+    // Accessible listbox fallback for browsers lacking CSS appearance: base-select.
+    let currentValue = options.value;
+    let isOpen = false;
+    let activeIndex = Math.max(
+      0,
+      options.items.findIndex((i) => i.value === currentValue)
+    );
+    const listboxId = `${options.id}-listbox`;
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.id = options.id;
+    trigger.className = "ts-select ts-select--custom";
+    trigger.setAttribute("role", "combobox");
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.setAttribute("aria-controls", listboxId);
+    trigger.setAttribute("aria-labelledby", `${label.id} ${options.id}`);
+
+    const valueSpan = document.createElement("span");
+    valueSpan.className = "ts-select-value";
+    const selectedItem = options.items[activeIndex] ?? options.items[0];
+    valueSpan.textContent = selectedItem ? selectedItem.label : "";
 
     const chevron = createSvgIcon(ICON_CHEVRON_DOWN, "ts-select-chevron");
-    wrap.append(select, chevron);
+    trigger.append(valueSpan, chevron);
+
+    const menu = document.createElement("ul");
+    menu.id = listboxId;
+    menu.className = "ts-select-menu";
+    menu.setAttribute("role", "listbox");
+    menu.setAttribute("aria-labelledby", label.id);
+    menu.hidden = true;
+
+    const optionEls: HTMLLIElement[] = [];
+    for (let i = 0; i < options.items.length; i++) {
+      const item = options.items[i];
+      const li = document.createElement("li");
+      li.id = `${options.id}-opt-${i}`;
+      li.className = "ts-select-option";
+      li.setAttribute("role", "option");
+      li.setAttribute(
+        "aria-selected",
+        item.value === currentValue ? "true" : "false"
+      );
+      li.dataset.value = item.value;
+      li.textContent = item.label;
+      li.addEventListener("pointerenter", () => setActiveIndex(i));
+      li.addEventListener("click", (e) => {
+        e.stopPropagation();
+        commitSelection(i);
+      });
+      optionEls.push(li);
+      menu.appendChild(li);
+    }
+
+    function setActiveIndex(idx: number): void {
+      if (optionEls.length === 0) {
+        return;
+      }
+      activeIndex = (idx + optionEls.length) % optionEls.length;
+      for (let i = 0; i < optionEls.length; i++) {
+        optionEls[i].classList.toggle("ts-select-option--active", i === activeIndex);
+      }
+      trigger.setAttribute("aria-activedescendant", optionEls[activeIndex].id);
+      optionEls[activeIndex].scrollIntoView({ block: "nearest" });
+    }
+
+    function onDocPointerDown(e: PointerEvent): void {
+      const target = e.target;
+      if (
+        target instanceof Node &&
+        (wrap.contains(target) || menu.contains(target))
+      ) {
+        return;
+      }
+      closeMenu(false);
+    }
+
+    function onWindowReposition(): void {
+      closeMenu(false);
+    }
+
+    function positionMenu(): void {
+      const rect = trigger.getBoundingClientRect();
+      menu.style.inlineSize = `${rect.width}px`;
+      menu.style.left = `${Math.max(4, Math.min(window.innerWidth - rect.width - 4, rect.left))}px`;
+      const menuHeight = Math.min(menu.scrollHeight || 160, 192);
+      const spaceBelow = window.innerHeight - rect.bottom;
+      if (spaceBelow < menuHeight + 8 && rect.top > menuHeight + 8) {
+        menu.style.top = `${Math.max(4, rect.top - menuHeight - 4)}px`;
+        menu.dataset.placement = "top";
+      } else {
+        menu.style.top = `${Math.max(4, Math.min(window.innerHeight - menuHeight - 4, rect.bottom + 4))}px`;
+        menu.dataset.placement = "bottom";
+      }
+    }
+
+    function openMenu(): void {
+      if (isOpen) {
+        return;
+      }
+      closeActiveDropdown?.();
+      isOpen = true;
+      closeActiveDropdown = () => closeMenu(false);
+      trigger.setAttribute("aria-expanded", "true");
+      menu.hidden = false;
+      menu.removeAttribute("data-open");
+      positionMenu();
+      const selectedIdx = options.items.findIndex((i) => i.value === currentValue);
+      setActiveIndex(selectedIdx >= 0 ? selectedIdx : 0);
+      const activate = () => {
+        if (isOpen) {
+          menu.setAttribute("data-open", "true");
+        }
+      };
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(activate);
+      } else {
+        activate();
+      }
+      document.addEventListener("pointerdown", onDocPointerDown, true);
+      window.addEventListener("resize", onWindowReposition);
+      window.addEventListener("scroll", onWindowReposition, true);
+    }
+
+    function closeMenu(restoreFocus: boolean): void {
+      if (!isOpen) {
+        return;
+      }
+      isOpen = false;
+      if (closeActiveDropdown !== null) {
+        closeActiveDropdown = null;
+      }
+      document.removeEventListener("pointerdown", onDocPointerDown, true);
+      window.removeEventListener("resize", onWindowReposition);
+      window.removeEventListener("scroll", onWindowReposition, true);
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.removeAttribute("aria-activedescendant");
+      menu.removeAttribute("data-open");
+      menu.hidden = true;
+      if (restoreFocus) {
+        trigger.focus();
+      }
+    }
+
+    function commitSelection(idx: number): void {
+      const chosen = options.items[idx];
+      if (!chosen) {
+        return;
+      }
+      closeMenu(true);
+      if (chosen.value === currentValue) {
+        return;
+      }
+      currentValue = chosen.value;
+      valueSpan.textContent = chosen.label;
+      for (let i = 0; i < optionEls.length; i++) {
+        optionEls[i].setAttribute("aria-selected", i === idx ? "true" : "false");
+      }
+      options.onChange(chosen.value);
+    }
+
+    trigger.addEventListener("click", () => {
+      if (isOpen) {
+        closeMenu(true);
+      } else {
+        openMenu();
+      }
+    });
+
+    trigger.addEventListener("keydown", (e) => {
+      if (!isOpen) {
+        if (
+          e.key === "ArrowDown" ||
+          e.key === "ArrowUp" ||
+          e.key === "Enter" ||
+          e.key === " "
+        ) {
+          e.preventDefault();
+          openMenu();
+        }
+        return;
+      }
+      switch (e.key) {
+        case "ArrowDown":
+          e.preventDefault();
+          setActiveIndex(activeIndex + 1);
+          break;
+        case "ArrowUp":
+          e.preventDefault();
+          setActiveIndex(activeIndex - 1);
+          break;
+        case "Home":
+          e.preventDefault();
+          setActiveIndex(0);
+          break;
+        case "End":
+          e.preventDefault();
+          setActiveIndex(optionEls.length - 1);
+          break;
+        case "Enter":
+        case " ":
+          e.preventDefault();
+          commitSelection(activeIndex);
+          break;
+        case "Escape":
+          e.preventDefault();
+          closeMenu(true);
+          break;
+        case "Tab":
+          closeMenu(false);
+          break;
+      }
+    });
+
+    wrap.append(trigger, menu);
     row.append(label, wrap);
     return row;
+  }
+
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+  function createKeycapInput(options: {
+    id: string;
+    name: string;
+    value: string;
+    onInput: (clean: string) => void;
+  }): HTMLDivElement {
+    const keycap = document.createElement("div");
+    keycap.className = "ts-keycap";
+
+    const glyph = document.createElement("span");
+    glyph.className = "ts-keycap-glyph";
+    glyph.setAttribute("aria-hidden", "true");
+    glyph.textContent = options.value;
+
+    const inp = document.createElement("input");
+    inp.id = options.id;
+    inp.name = options.name;
+    inp.type = "text";
+    inp.maxLength = 1;
+    inp.autocomplete = "off";
+    inp.spellcheck = false;
+    inp.className = "ts-keycap-input";
+    inp.value = options.value;
+
+    inp.addEventListener("focus", () => {
+      inp.select();
+    });
+    inp.addEventListener("input", () => {
+      const clean = sanitizeShortcut(inp.value, "");
+      inp.value = clean;
+      glyph.textContent = clean;
+      options.onInput(clean);
+    });
+
+    keycap.append(glyph, inp);
+    return keycap;
   }
 
   function createDivider(): HTMLHRElement {
@@ -293,6 +561,8 @@ function initSettings(): void {
   }
 
   function render(): void {
+    closeActiveDropdown?.();
+    closeActiveDropdown = null;
     activeNumberControl?.destroy();
     activeNumberControl = null;
     conflictBannerEl = null;
@@ -536,22 +806,14 @@ function initSettings(): void {
         lbl.htmlFor = `ts-shortcut-${field}`;
         lbl.textContent = t(lang, labelKey);
 
-        const inp = document.createElement("input");
-        inp.id = `ts-shortcut-${field}`;
-        inp.name = field;
-        inp.type = "text";
-        inp.maxLength = 1;
-        inp.autocomplete = "off";
-        inp.spellcheck = false;
-        inp.className = "ts-input ts-input--key";
-        inp.value = gmControls[field];
-        inp.addEventListener("input", () => {
-          const clean = sanitizeShortcut(inp.value, "");
-          inp.value = clean;
-          updateGmControls({ [field]: clean }, false);
+        const keycap = createKeycapInput({
+          id: `ts-shortcut-${field}`,
+          name: field,
+          value: gmControls[field],
+          onInput: (clean) => updateGmControls({ [field]: clean }, false),
         });
 
-        cell.append(lbl, inp);
+        cell.append(lbl, keycap);
         shortcutsGrid.appendChild(cell);
       }
       gmSection.appendChild(shortcutsGrid);
@@ -610,21 +872,14 @@ function initSettings(): void {
     quickLbl.htmlFor = "ts-quick-interact-key";
     quickLbl.textContent = t(lang, "quickInteractKey");
 
-    const quickInp = document.createElement("input");
-    quickInp.id = "ts-quick-interact-key";
-    quickInp.name = "quickInteractShortcut";
-    quickInp.type = "text";
-    quickInp.maxLength = 1;
-    quickInp.autocomplete = "off";
-    quickInp.spellcheck = false;
-    quickInp.className = "ts-input ts-input--key";
-    quickInp.value = playerControls.quickInteractShortcut;
-    quickInp.addEventListener("input", () => {
-      const clean = sanitizeShortcut(quickInp.value, "");
-      quickInp.value = clean;
-      updatePlayerControls({ quickInteractShortcut: clean }, false);
+    const quickKeycap = createKeycapInput({
+      id: "ts-quick-interact-key",
+      name: "quickInteractShortcut",
+      value: playerControls.quickInteractShortcut,
+      onInput: (clean) =>
+        updatePlayerControls({ quickInteractShortcut: clean }, false),
     });
-    quickRow.append(quickLbl, quickInp);
+    quickRow.append(quickLbl, quickKeycap);
     playerSection.appendChild(quickRow);
     form.appendChild(playerSection);
 
@@ -651,6 +906,7 @@ function initSettings(): void {
   render();
 
   window.addEventListener("pagehide", () => {
+    closeActiveDropdown?.();
     activeNumberControl?.flush();
   });
 

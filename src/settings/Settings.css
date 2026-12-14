@@ -1,6 +1,10 @@
 /* Assisted-by: Antigravity:gemini-4-carbon (2026-12-12) */
 /* Assisted-by: Antigravity:gemini-4-neon (2026-12-12) */
 /* Assisted-by: Antigravity:gemini-4-neon (2026-12-14) */
+:root {
+  interpolate-size: allow-keywords;
+}
+
 html,
 body {
   background: var(--ts-bg);
@@ -210,6 +214,9 @@ body {
 
 .ts-select {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
   inline-size: 100%;
   block-size: 2.25rem;
   padding-block: 0;
@@ -229,9 +236,17 @@ body {
     box-shadow 0.15s ease;
 }
 
-.ts-select option {
-  background: var(--ts-bg-elevated);
-  color: var(--ts-text);
+.ts-select--custom {
+  position: relative;
+  text-align: start;
+}
+
+.ts-select-value {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ts-select:hover {
@@ -259,11 +274,161 @@ body {
   height: 0.9rem;
   color: var(--ts-text-muted);
   pointer-events: none;
-  transition: color 0.15s ease;
+  transform: rotate(180deg);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.15s ease;
 }
 
-.ts-select:focus-visible + .ts-select-chevron {
+.ts-select:focus-visible + .ts-select-chevron,
+.ts-select--custom:focus-visible .ts-select-chevron {
   color: var(--ts-primary);
+}
+
+.ts-select:open + .ts-select-chevron,
+.ts-select--custom[aria-expanded="true"] .ts-select-chevron {
+  transform: rotate(0deg);
+  color: var(--ts-primary);
+}
+
+@supports (appearance: base-select) {
+  .ts-select,
+  .ts-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .ts-select::picker-icon {
+    display: none;
+  }
+
+  .ts-select::picker(select) {
+    background: var(--ts-bg-elevated);
+    color: var(--ts-text);
+    border: 1px solid var(--ts-border);
+    border-radius: 0.75rem;
+    padding: 0.25rem;
+    margin-block: 0.25rem;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+    inline-size: anchor-size(width);
+    opacity: 0;
+    transform: translateY(-4px);
+    transition:
+      display,
+      overlay,
+      opacity cubic-bezier(0.16, 1, 0.3, 1),
+      transform cubic-bezier(0.16, 1, 0.3, 1);
+    transition-duration: 0.2s;
+    transition-behavior: allow-discrete;
+  }
+
+  .ts-select:open::picker(select) {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .ts-select option {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.4375rem 0.625rem;
+    border-radius: 0.5rem;
+    font-size: 0.8125rem;
+    line-height: 1.25;
+    color: var(--ts-text);
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+  }
+
+  .ts-select option:hover,
+  .ts-select option:focus-visible {
+    background: var(--ts-surface-hover);
+  }
+
+  .ts-select option:checked {
+    font-weight: 600;
+    color: var(--ts-primary);
+    background: color-mix(in srgb, var(--ts-primary) 18%, transparent);
+  }
+
+  .ts-select option::checkmark {
+    color: var(--ts-primary);
+    margin-inline-start: auto;
+    order: 2;
+  }
+}
+
+@starting-style {
+  .ts-select:open::picker(select) {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.ts-select-menu {
+  position: fixed;
+  z-index: 1000;
+  margin: 0;
+  padding: 0.25rem;
+  list-style: none;
+  max-block-size: 12rem;
+  overflow-y: auto;
+  background: var(--ts-bg-elevated);
+  color: var(--ts-text);
+  border: 1px solid var(--ts-border);
+  border-radius: 0.75rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ts-select-menu[data-placement="top"] {
+  transform: translateY(4px);
+}
+
+.ts-select-menu[data-open="true"] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ts-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  padding: 0.4375rem 0.625rem;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  color: var(--ts-text);
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.ts-select-option:hover,
+.ts-select-option--active {
+  background: var(--ts-surface-hover);
+}
+
+.ts-select-option[aria-selected="true"] {
+  font-weight: 600;
+  color: var(--ts-primary);
+  background: color-mix(in srgb, var(--ts-primary) 18%, transparent);
+}
+
+.ts-select-option[aria-selected="true"]::after {
+  content: "✓";
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--ts-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ts-select::picker(select),
+  .ts-select-chevron,
+  .ts-select-menu {
+    transition: none !important;
+  }
 }
 
 .ts-shortcuts-grid {
@@ -293,28 +458,81 @@ body {
   cursor: pointer;
 }
 
-.ts-input--key {
+.ts-keycap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   inline-size: 2.25rem;
   block-size: 2rem;
-  min-block-size: 2rem;
-  padding: 0;
   flex-shrink: 0;
   border-radius: 0.5rem;
+  border: 1px solid var(--ts-border);
+  background: var(--ts-bg-elevated);
+  transition: border-color 0.15s ease, background-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.ts-keycap:hover {
+  border-color: var(--ts-text-muted);
+  background: var(--ts-surface-hover);
+}
+
+.ts-keycap:focus-within {
+  border-color: var(--ts-primary);
+  box-shadow: 0 0 0 1px var(--ts-primary);
+}
+
+@media (forced-colors: active) {
+  .ts-keycap:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}
+
+.ts-keycap-glyph {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-block-end: 2px;
   font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1;
-  letter-spacing: 0;
+  text-transform: uppercase;
+  color: var(--ts-text);
+  pointer-events: none;
+}
+
+.ts-keycap:focus-within .ts-keycap-glyph {
+  opacity: 0;
+}
+
+.ts-keycap-input {
+  position: relative;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0;
+  padding-block-end: 2px;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--ts-primary);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1;
   text-align: center;
   text-transform: uppercase;
-  caret-color: var(--ts-primary);
+  cursor: pointer;
+  outline: none;
 }
 
-.ts-shortcut-cell .ts-input--key {
-  background: var(--ts-bg-elevated);
-}
-
-.ts-shortcut-cell .ts-input--key:hover {
-  background: var(--ts-surface-hover);
+.ts-keycap-input:focus {
+  color: var(--ts-text);
+  cursor: text;
 }
 
 .ts-seg-group {

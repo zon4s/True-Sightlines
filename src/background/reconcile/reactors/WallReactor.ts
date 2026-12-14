@@ -137,6 +137,20 @@ export class WallReactor extends Reactor {
     return false;
   }
 
+  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
+  refreshForRoleChange(itemsMap: ReadonlyMap<string, Item>): void {
+    const updated: Item[] = [];
+    for (const id of this.actors.keys()) {
+      const item = itemsMap.get(id);
+      if (item) {
+        updated.push(item);
+      }
+    }
+    if (updated.length > 0) {
+      this.process([], [], updated);
+    }
+  }
+
   getVisionSegments(): Segment2D[] {
     return this.visionSegments;
   }
