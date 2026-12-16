@@ -1,8 +1,8 @@
 {
   "name": "True Sightlines",
-  "version": "1.1.0",
+  "version": "1.0.0",
   "manifest_version": 1,
-  "author": "True Sightlines Contributors",
+  "author": "zon4s Sensei",
   "icon": "/True-Sightlines/icon.svg",
   "description": "Add dynamic fog and interactive doors & windows that players can control directly on the map",
   "background_url": "/True-Sightlines/background.html",
