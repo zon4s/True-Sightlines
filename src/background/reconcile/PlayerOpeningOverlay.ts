@@ -1,5 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, {
   Billboard,
   buildBillboard,
@@ -90,7 +88,6 @@ export class PlayerOpeningOverlay {
     }
   }
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   start(): void {
     if (this.active) {
       return;
@@ -108,7 +105,6 @@ export class PlayerOpeningOverlay {
     this.scheduleSync(this.reconciler.getItems(), gen);
   }
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   stop(): void {
     if (!this.active) {
       return;
@@ -153,8 +149,6 @@ export class PlayerOpeningOverlay {
     return result;
   }
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   applyOptimisticOpening(
     wallId: string,
     openingId: string,

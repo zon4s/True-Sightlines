@@ -1,4 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 import { SvgIconSpec } from "../ui/dom";
 
 export const ICON_LIGHT_FULL: SvgIconSpec = {

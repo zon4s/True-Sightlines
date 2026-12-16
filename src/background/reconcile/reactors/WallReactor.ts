@@ -1,6 +1,3 @@
-// Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import { Reactor } from "../Reactor";
 import { Reconciler } from "../Reconciler";
 import { Item, Vector2 } from "@owlbear-rodeo/sdk";
@@ -39,8 +36,6 @@ export class WallReactor extends Reactor {
     return item.layer === "FOG" && isDrawing(item);
   }
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   process(added: Item[], deleted: Item[], updated: Item[]): void {
     super.process(added, deleted, updated);
     this.visionSegments = [];
@@ -137,7 +132,6 @@ export class WallReactor extends Reactor {
     return false;
   }
 
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   refreshForRoleChange(itemsMap: ReadonlyMap<string, Item>): void {
     const updated: Item[] = [];
     for (const id of this.actors.keys()) {

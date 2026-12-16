@@ -1,4 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import { ImageContent } from "@owlbear-rodeo/sdk";
 import { isWindowKind, Opening } from "../../types/Opening";
 

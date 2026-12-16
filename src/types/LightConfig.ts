@@ -1,5 +1,3 @@
-// Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import { LightType, Metadata } from "@owlbear-rodeo/sdk";
 import { getPluginId } from "../util/getPluginId";
 import { isPlainObject } from "../util/isPlainObject";
@@ -25,7 +23,6 @@ function isLightType(value: unknown): value is LightType {
   );
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function parseLightConfig(metadata: Metadata): LightConfig | null {
   const raw = metadata[getPluginId("light")];
   if (!isPlainObject(raw)) {

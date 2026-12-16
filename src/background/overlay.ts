@@ -1,17 +1,13 @@
-// Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import OBR from "@owlbear-rodeo/sdk";
 import { Reconciler } from "./reconcile/Reconciler";
 import { LightOverlayReactor } from "./reconcile/reactors/LightOverlayReactor";
 import { OpeningOverlayReactor } from "./reconcile/reactors/OpeningOverlayReactor";
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export interface OverlayController {
   syncRole: () => void;
   dispose: () => void;
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function createOverlayController(
   reconciler: Reconciler,
   getRole: () => "GM" | "PLAYER"

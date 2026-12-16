@@ -1,5 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, { Player, Vector2 } from "@owlbear-rodeo/sdk";
 import { t } from "../../i18n/translations";
 import { OPENING_POPOVER_ID } from "../../types/Broadcast";
@@ -312,8 +310,6 @@ export class PlayerInteractionController {
     await this.interactWithHandle(bestHandle, "quick");
   }
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   private async handlePlayerChange(player: Player): Promise<void> {
     if (!this.active) {
       return;
@@ -368,8 +364,6 @@ export class PlayerInteractionController {
     await this.interactWithHandle(target, "click");
   }
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   private async interactWithHandle(
     target: PlayerOpeningHandle,
     mode: "click" | "quick"

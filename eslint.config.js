@@ -1,4 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";

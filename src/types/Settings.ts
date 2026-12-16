@@ -1,4 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import { Metadata } from "@owlbear-rodeo/sdk";
 import { getPluginId } from "../util/getPluginId";
 import { isPlainObject } from "../util/isPlainObject";
@@ -169,7 +168,6 @@ export function parsePlayerControls(raw: unknown): PlayerControlsSettings {
   };
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function findGmControlConflicts(gm: GmControlsSettings): string[] {
   const conflicts: string[] = [];
 

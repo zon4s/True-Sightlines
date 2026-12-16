@@ -1,5 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import "../ui/theme.css";
 import "./Settings.css";
 import OBR from "@owlbear-rodeo/sdk";
@@ -41,7 +39,6 @@ import {
 import { createNumberInput, NumberInputControl } from "../ui/numberInput";
 import { getPluginId } from "../util/getPluginId";
 
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-12)
 const SUPPORTS_BASE_SELECT =
   typeof CSS !== "undefined" &&
   typeof CSS.supports === "function" &&
@@ -204,7 +201,6 @@ function initSettings(): void {
     }
   }
 
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   function createSelectRow(options: {
     id: string;
     name: string;
@@ -475,7 +471,6 @@ function initSettings(): void {
     return row;
   }
 
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   function createKeycapInput(options: {
     id: string;
     name: string;

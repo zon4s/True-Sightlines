@@ -1,5 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import { defineConfig, Plugin } from "vite";
 import { resolve } from "path";
 

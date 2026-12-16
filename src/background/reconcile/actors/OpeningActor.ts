@@ -1,6 +1,3 @@
-// Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import { Item, Math2, MathM, Vector2 } from "@owlbear-rodeo/sdk";
 import { Actor } from "../Actor";
 import { Reconciler } from "../Reconciler";
@@ -39,8 +36,6 @@ function fnv1aStep(hash: number, value: number): number {
 
 const geometrySigCache = new WeakMap<Drawing, string>();
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export function getGeometrySignature(drawing: Drawing): string {
   const cached = geometrySigCache.get(drawing);
   if (cached !== undefined) {

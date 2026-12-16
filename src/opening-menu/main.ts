@@ -1,6 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import "../ui/theme.css";
 import "./OpeningMenu.css";
 import OBR from "@owlbear-rodeo/sdk";

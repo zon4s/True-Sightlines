@@ -1,6 +1,3 @@
-// Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, {
   buildLine,
   InteractionManager,
@@ -22,8 +19,6 @@ export interface ToolModeController {
   dispose: () => Promise<void>;
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export async function createLineMode(
   options: LineModeOptions
 ): Promise<ToolModeController> {

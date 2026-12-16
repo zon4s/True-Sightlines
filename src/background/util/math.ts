@@ -1,9 +1,5 @@
-// Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import { MathM, Matrix, Vector2 } from "@owlbear-rodeo/sdk";
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function transformPoint(matrix: Matrix, point: Vector2): Vector2 {
   return {
     x: matrix[0] * point.x + matrix[1] * point.y + matrix[2],
@@ -11,7 +7,6 @@ export function transformPoint(matrix: Matrix, point: Vector2): Vector2 {
   };
 }
 
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export function transformPointArray(
   matrix: Matrix,
   points: Vector2[]
@@ -19,13 +14,10 @@ export function transformPointArray(
   return points.map((point) => transformPoint(matrix, point));
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function inverseTransformPoint(matrix: Matrix, point: Vector2): Vector2 {
   return transformPoint(MathM.inverse(matrix), point);
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export function computeWorldStrokeWidth(
   matrix: Matrix,
   baseStrokeWidth: number,

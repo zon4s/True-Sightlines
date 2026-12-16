@@ -1,5 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-
 export function isPlainObject(
   value: unknown
 ): value is Record<string, unknown> {

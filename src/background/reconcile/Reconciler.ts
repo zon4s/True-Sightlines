@@ -1,6 +1,3 @@
-// Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import { Patcher } from "./Patcher";
 import { Reactor } from "./Reactor";
 import OBR, { Item } from "@owlbear-rodeo/sdk";
@@ -10,7 +7,6 @@ import { OpeningReactor } from "./reactors/OpeningReactor";
 import { SelfLightReactor } from "./reactors/SelfLightReactor";
 import { WallReactor } from "./reactors/WallReactor";
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export interface ReconcileSummary {
   lightsChanged: boolean;
   openingsChanged: boolean;
@@ -99,7 +95,6 @@ export class Reconciler {
     return this.ready;
   }
 
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   setRole(role: "GM" | "PLAYER"): void {
     if (this.role === role) {
       return;
@@ -141,7 +136,6 @@ export class Reconciler {
     };
   }
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   private handleSceneReady = (ready: boolean) => {
     const gen = ++this.sceneGeneration;
     this.ready = ready;
@@ -184,7 +178,6 @@ export class Reconciler {
     }
   };
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   private reconcile = (items: Item[]) => {
     if (!this.ready) {
       return;

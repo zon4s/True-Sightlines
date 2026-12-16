@@ -1,5 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import type { Language } from "../types/Settings";
 
 export interface TranslationDictionary {

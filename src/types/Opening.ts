@@ -1,5 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, { Metadata } from "@owlbear-rodeo/sdk";
 import { getPluginId, LEGACY_DYNAMIC_FOG_DOORS_KEY } from "../util/getPluginId";
 
@@ -370,7 +368,6 @@ export function applyBulkOpeningState(
   return { openings: next, changed };
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function intervalsOverlap(
   aStart: number,
   aEnd: number,
@@ -405,8 +402,6 @@ function splitIntervalParts(
   return parts;
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export function hasOverlappingOpening(
   existing: Opening[],
   contourIndex: number,
@@ -438,7 +433,6 @@ export function hasOverlappingOpening(
   return false;
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export async function updateWallOpeningMetadata(
   wallId: string,
   openingId: string,
@@ -470,7 +464,6 @@ export async function updateWallOpeningMetadata(
   return didChange;
 }
 
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export async function deleteWallOpeningMetadata(
   wallId: string,
   openingId: string

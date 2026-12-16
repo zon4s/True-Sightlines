@@ -1,6 +1,3 @@
-// Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, { Item } from "@owlbear-rodeo/sdk";
 
 export class Patcher {
@@ -10,7 +7,6 @@ export class Patcher {
   private ready = false;
   private pending: Promise<void> = Promise.resolve();
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   setReady(ready: boolean) {
     this.ready = ready;
     if (!ready) {
@@ -47,8 +43,6 @@ export class Patcher {
     }
   }
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   submitChanges(): Promise<void> {
     // Buffer staged mutations until the scene is ready instead of draining and dropping them.
     if (!this.ready) {

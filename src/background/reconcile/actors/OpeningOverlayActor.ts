@@ -1,6 +1,3 @@
-// Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import {
   Billboard,
   buildBillboard,
@@ -44,8 +41,6 @@ export interface OpeningOverlayComponent {
   lastCommandsKey: string;
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export class OpeningOverlayActor extends Actor {
   private openingsById: Map<string, OpeningOverlayComponent> = new Map();
   private geometrySignature = "";

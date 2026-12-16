@@ -1,4 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 import { Theme } from "@owlbear-rodeo/sdk";
 import { Language } from "../types/Settings";
 

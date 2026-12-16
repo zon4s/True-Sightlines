@@ -1,6 +1,3 @@
-// Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import {
   buildWall,
   isWall,
@@ -69,7 +66,6 @@ interface OneWayWallSpec {
   dynamicTwoWaySightBarrier?: boolean;
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function orientOneWayEndpoints(
   endpoints: [Vector2, Vector2],
   allowedDir: Vector2
@@ -86,7 +82,6 @@ export function orientOneWayEndpoints(
   return [a, b];
 }
 
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export function orientOneWayPolyline(
   points: readonly Vector2[],
   allowedDir: Vector2
@@ -297,7 +292,6 @@ export class WallActor extends Actor {
     return handles;
   }
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   private syncPortalWalls(parent: Drawing, specs: OneWayWallSpec[]): void {
     const nextIds = new Set(specs.map((s) => s.openingId));
     const toDelete: string[] = [];
@@ -406,8 +400,6 @@ export class WallActor extends Actor {
     }
   }
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   private computeGeometry(
     drawing: Drawing,
     baseSig: string

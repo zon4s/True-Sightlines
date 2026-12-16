@@ -1,5 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, { GridScale, Player } from "@owlbear-rodeo/sdk";
 import {
   isOpeningActionMessage,
@@ -42,8 +40,6 @@ export async function sendOpeningAction(
 }
 
 // Relays and authoritatively validates player-triggered opening toggles on the GM client.
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export function initBroadcastController(
   options: BroadcastControllerOptions
 ): () => void {

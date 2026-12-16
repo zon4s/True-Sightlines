@@ -1,5 +1,3 @@
-// Based on Owlbear Rodeo Dynamic Fog (Copyright (C) 2024 Owlbear Rodeo), modified 2026 for True Sightlines. Licensed under GNU GPL-3.0.
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import { Metadata } from "@owlbear-rodeo/sdk";
 import { isPlainObject } from "./isPlainObject";
 
@@ -11,7 +9,6 @@ type ToPrimitive<T> = T extends string
   ? boolean
   : T;
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function getMetadata<T>(
   metadata: Metadata,
   key: string,

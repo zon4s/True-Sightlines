@@ -1,5 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import OBR, { isWall, Item, Vector2 } from "@owlbear-rodeo/sdk";
 import { isOpeningPassable } from "../../types/Opening";
 import { Reconciler } from "../reconcile/Reconciler";
@@ -147,7 +145,6 @@ export class MovementController {
     }
   }
 
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   private async syncOneWayWallBlocking(): Promise<void> {
     const gen = ++this.syncGeneration;
     await this.reconciler.patcher.whenSubmitted();
@@ -312,7 +309,6 @@ export class MovementController {
     }
   }
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
   private handleItems(items: Item[]): void {
     if (!this.active) {
       return;
@@ -401,8 +397,6 @@ export class MovementController {
     }
   }
 
-  // Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-  // Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
   private canBypassBlockedMove(
     from: Vector2,
     to: Vector2,

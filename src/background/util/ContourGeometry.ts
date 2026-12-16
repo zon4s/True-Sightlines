@@ -1,4 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import {
   Command,
   isCurve,

@@ -1,5 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 import { isImage, Item, Vector2 } from "@owlbear-rodeo/sdk";
 import {
   DEFAULT_ATTENUATION_RADIUS,

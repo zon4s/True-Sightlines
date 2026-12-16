@@ -1,5 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-
 const memoryStorage = new Map<string, string>();
 
 // Guard property lookup itself because cross-origin iframes can throw SecurityError on localStorage access.

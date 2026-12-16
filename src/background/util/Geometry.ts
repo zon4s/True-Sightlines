@@ -1,4 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import { LightType, Vector2 } from "@owlbear-rodeo/sdk";
 import { OpeningDirection } from "../../types/Opening";
 
@@ -35,7 +34,6 @@ const EPSILON = 1e-6;
 const DEFAULT_SPATIAL_CELL_SIZE = 256;
 const MAX_CELLS_PER_SEGMENT = 400;
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export class SpatialSegmentIndex {
   private readonly cellSize: number;
   private readonly segments: Segment2D[];
@@ -155,7 +153,6 @@ export function extendSegment(
   ];
 }
 
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export function extendPolyline(
   points: readonly Vector2[],
   pad: number
@@ -333,7 +330,6 @@ export function shouldBlockOneWayForPoint(
   return side >= 0;
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function isMovementBlocked(
   from: Vector2,
   to: Vector2,
@@ -405,7 +401,6 @@ export function isPointInLightCone(
 }
 
 // Casts a line-of-sight ray from origin to target against opaque segments
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function hasLineOfSight(
   origin: Vector2,
   target: Vector2,
@@ -468,7 +463,6 @@ export function getVisibleLights(
 }
 
 // Checks LoS to an opening along its normal while respecting one-way viewing direction
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function isOpeningVisibleToLights(
   openingCenter: Vector2,
   openingNormal: Vector2,
@@ -533,7 +527,6 @@ export function isOpeningVisibleToLights(
   );
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function pointToSegmentDistanceSq(
   point: Vector2,
   a: Vector2,
@@ -558,7 +551,6 @@ export function pointToSegmentDistanceSq(
   return dx * dx + dy * dy;
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 export function isWithinInteractionDistance(
   tokens: (Vector2 | TokenReachProbe)[],
   targetCenter: Vector2,
@@ -652,7 +644,6 @@ export function extractWallCornerWaypoints(
   return deduplicateWaypoints(candidates);
 }
 
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export function deduplicateWaypoints(
   candidates: readonly Vector2[],
   minDist = 8
@@ -700,7 +691,6 @@ export function deduplicateWaypoints(
   return deduped;
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
 function heapPush(heap: number[], nodeIdx: number, fScore: Float64Array): void {
   heap.push(nodeIdx);
   let i = heap.length - 1;
@@ -745,8 +735,6 @@ function heapPop(heap: number[], fScore: Float64Array): number {
   return top;
 }
 
-// Assisted-by: Antigravity:gemini-4-carbon (2026-12-12)
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-14)
 export function hasReachableBypassPath(
   from: Vector2,
   to: Vector2,

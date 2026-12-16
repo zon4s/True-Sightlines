@@ -1,5 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
-
 let audioContext: AudioContext | null = null;
 
 function getAudioContext(): AudioContext | null {

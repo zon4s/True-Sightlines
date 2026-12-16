@@ -1,4 +1,3 @@
-// Assisted-by: Antigravity:gemini-4-neon (2026-12-10)
 import { getPluginId } from "../util/getPluginId";
 
 export const OPENING_ACTION_CHANNEL = getPluginId("opening-action");
