@@ -4,7 +4,7 @@ A streamlined dynamic fog and sightline extension for [Owlbear Rodeo](https://ww
 
 ## Features
 
-- **Fog Tools**: Grid-snapped **Line**(`L`), **Door** (`O`), and **Window** (`G`) modes in the Fog toolbar
+- **Fog Tools**: Grid-snapped **Line** (`L`), **Door** (`O`), and **Window** (`G`) modes in the Fog toolbar
 - **Interactive Doors & Windows**: Players can toggle doors and control window **Sight** and **Passage** directly from line-of-sight icons, or use Quick Interact (`E`)
 - **One-Way Portals**: Doors and windows can allow vision and movement in both directions or only **Up** / **Down**
 - **GM Controls**: Locked and Secret states, interaction distance limits, bulk Open/Close All controls, and customizable hotkeys
