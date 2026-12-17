@@ -1,23 +1,8 @@
-import OBR, { isWall, Item, Vector2 } from "@owlbear-rodeo/sdk";
-import { isOpeningPassable } from "../../types/Opening";
+import OBR, { isWall, Vector2 } from "@owlbear-rodeo/sdk";
 import { Reconciler } from "../reconcile/Reconciler";
-import { OpeningReactor } from "../reconcile/reactors/OpeningReactor";
 import { WallReactor } from "../reconcile/reactors/WallReactor";
-import {
-  hasReachableBypassPath,
-  isMovementBlocked,
-  Segment2D,
-  shouldBlockOneWayForPoint,
-  SpatialSegmentIndex,
-} from "../util/Geometry";
-import {
-  estimateTokenCollisionRadiusPx,
-  isTokenLayer,
-  resolvePlayerTokens,
-} from "../util/playerTokens";
-
-const REVERT_MATCH_EPSILON = 1.5;
-const REVERT_EXPIRY_MS = 1500;
+import { shouldBlockOneWayForPoint } from "../util/Geometry";
+import { isTokenLayer, resolvePlayerTokens } from "../util/playerTokens";
 
 function sameIdArray(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) {
@@ -34,9 +19,6 @@ function sameIdArray(a: readonly string[], b: readonly string[]): boolean {
 export class MovementController {
   private reconciler: Reconciler;
   private wallReactor: WallReactor;
-  private openingReactor: OpeningReactor;
-  private lastValidPositions: Map<string, Vector2> = new Map();
-  private inFlightReverts: Map<string, number> = new Map();
   private unsubscribeReconcile: (() => void) | null = null;
   private unsubscribePlayer: (() => void) | null = null;
   private playerId: string | null = null;
@@ -47,12 +29,10 @@ export class MovementController {
   constructor(reconciler: Reconciler) {
     this.reconciler = reconciler;
     const wallReactor = reconciler.find(WallReactor);
-    const openingReactor = reconciler.find(OpeningReactor);
-    if (!wallReactor || !openingReactor) {
-      throw Error("MovementController requires WallReactor and OpeningReactor");
+    if (!wallReactor) {
+      throw Error("MovementController requires WallReactor");
     }
     this.wallReactor = wallReactor;
-    this.openingReactor = openingReactor;
   }
 
   start(): void {
@@ -84,12 +64,10 @@ export class MovementController {
       void this.syncOneWayWallBlocking();
     });
 
-    const initialItems = this.reconciler.getItems();
-    this.seedPositions(initialItems);
     void this.syncOneWayWallBlocking();
 
     this.unsubscribeReconcile = this.reconciler.onAfterReconcile(
-      (items, summary) => {
+      (_items, summary) => {
         if (
           !summary.tokensChanged &&
           !summary.wallsChanged &&
@@ -98,7 +76,6 @@ export class MovementController {
         ) {
           return;
         }
-        this.handleItems(items);
         void this.syncOneWayWallBlocking();
       }
     );
@@ -115,8 +92,6 @@ export class MovementController {
     this.unsubscribePlayer?.();
     this.unsubscribePlayer = null;
     this.selectedIds = [];
-    this.lastValidPositions.clear();
-    this.inFlightReverts.clear();
     if (this.reconciler.isReady()) {
       void this.releaseOneWayWalls();
     }
@@ -298,153 +273,5 @@ export class MovementController {
         }
       });
     }
-  }
-
-  private seedPositions(items: Item[]): void {
-    this.lastValidPositions.clear();
-    for (const item of items) {
-      if (isTokenLayer(item.layer)) {
-        this.lastValidPositions.set(item.id, { ...item.position });
-      }
-    }
-  }
-
-  private handleItems(items: Item[]): void {
-    if (!this.active) {
-      return;
-    }
-    if (items.length === 0) {
-      this.lastValidPositions.clear();
-      this.inFlightReverts.clear();
-      return;
-    }
-
-    const playerId = this.playerId ?? (OBR.player.id || null);
-    if (!playerId) {
-      this.seedPositions(items);
-      return;
-    }
-    this.playerId = playerId;
-
-    const now = Date.now();
-    const seenIds = new Set<string>();
-    const fullBarriers = this.wallReactor.getFullBarrierSegments();
-    const fullBarrierIndex = this.wallReactor.getFullBarrierIndex();
-    const gridDpi = this.reconciler.getGridDpi();
-    const reverts: { id: string; position: Vector2 }[] = [];
-
-    for (const item of items) {
-      if (!isTokenLayer(item.layer)) {
-        continue;
-      }
-      seenIds.add(item.id);
-      const prevPos = this.lastValidPositions.get(item.id);
-      const revertUntil = this.inFlightReverts.get(item.id);
-
-      if (revertUntil !== undefined) {
-        const revertedToOrigin =
-          prevPos !== undefined &&
-          Math.abs(item.position.x - prevPos.x) <= REVERT_MATCH_EPSILON &&
-          Math.abs(item.position.y - prevPos.y) <= REVERT_MATCH_EPSILON;
-        if (revertedToOrigin || now >= revertUntil) {
-          this.inFlightReverts.delete(item.id);
-        } else {
-          continue;
-        }
-      }
-
-      if (
-        prevPos &&
-        item.lastModifiedUserId === playerId &&
-        isMovementBlocked(
-          prevPos,
-          item.position,
-          fullBarriers,
-          fullBarrierIndex
-        ) &&
-        !this.canBypassBlockedMove(
-          prevPos,
-          item.position,
-          fullBarriers,
-          fullBarrierIndex,
-          estimateTokenCollisionRadiusPx(item, gridDpi)
-        )
-      ) {
-        this.inFlightReverts.set(item.id, now + REVERT_EXPIRY_MS);
-        reverts.push({ id: item.id, position: { ...prevPos } });
-      } else {
-        this.lastValidPositions.set(item.id, { ...item.position });
-      }
-    }
-
-    for (const id of this.lastValidPositions.keys()) {
-      if (!seenIds.has(id)) {
-        this.lastValidPositions.delete(id);
-        this.inFlightReverts.delete(id);
-      }
-    }
-
-    if (reverts.length > 0) {
-      const revertMap = new Map(reverts.map((r) => [r.id, r.position]));
-      void OBR.scene.items.updateItems([...revertMap.keys()], (drafts) => {
-        for (const draft of drafts) {
-          const pos = revertMap.get(draft.id);
-          if (pos) {
-            draft.position = pos;
-          }
-        }
-      });
-    }
-  }
-
-  private canBypassBlockedMove(
-    from: Vector2,
-    to: Vector2,
-    fullBarriers: Segment2D[],
-    fullBarrierIndex: SpatialSegmentIndex,
-    tokenExcessRadiusPx: number
-  ): boolean {
-    const waypoints: Vector2[] = [...this.wallReactor.getCornerWaypoints()];
-    const minPassableWidth = tokenExcessRadiusPx * 1.4;
-    for (const comp of this.openingReactor.getOpenings()) {
-      if (
-        !isOpeningPassable(comp.base) ||
-        !comp.worldCenter ||
-        !comp.worldNormal
-      ) {
-        continue;
-      }
-      if (minPassableWidth > 0 && comp.worldEndpoints) {
-        const width = Math.hypot(
-          comp.worldEndpoints[1].x - comp.worldEndpoints[0].x,
-          comp.worldEndpoints[1].y - comp.worldEndpoints[0].y
-        );
-        if (width < minPassableWidth) {
-          continue;
-        }
-      }
-      const offset = Math.max(20, comp.wallStrokeWidth * 0.6 + 14);
-      waypoints.push(
-        {
-          x: comp.worldCenter.x + comp.worldNormal.x * offset,
-          y: comp.worldCenter.y + comp.worldNormal.y * offset,
-        },
-        {
-          x: comp.worldCenter.x - comp.worldNormal.x * offset,
-          y: comp.worldCenter.y - comp.worldNormal.y * offset,
-        }
-      );
-    }
-    if (waypoints.length === 0) {
-      return false;
-    }
-    return hasReachableBypassPath(
-      from,
-      to,
-      fullBarriers,
-      waypoints,
-      180,
-      fullBarrierIndex
-    );
   }
 }
